@@ -3,10 +3,12 @@ import { readActorTag } from '../../shared/agentActorTag'
 import { selectRevisionSession, createRevisionSourceSnapshot } from '../../renderer/src/views/revision/revisionSessionModel'
 import { revisionTypeOptions } from '../../renderer/src/views/revision/revisionTypeCatalog'
 import { findRewriteRange } from '../../renderer/src/components/aiRewriteResultModel'
+import { buildSelectedRevisionPlan } from '../../services/revision/selectedRevision'
 import { findProjectId, requiredString } from '../tools/agentToolArguments'
 import { saveAgentRuntimeData, type AgentRuntimeData } from '../AgentRuntime'
 import { assertRevisionBatchTarget } from '../agentBatchWriteback'
 import { readRevisionVersion } from './agentRevisionReads'
+import { requireSelectionDiff } from './agentRevisionSelection'
 import {
   assertRevisionWritable, checkKnownAgentSource, checkRevisionFields, checkSourceHashes, checkVersionSource, commandIdentity,
   rawRevisionText, recordRevisionOperation, replayRevisionOperation, resolveRevisionSource,
@@ -15,7 +17,7 @@ import {
 } from './agentRevisionModel'
 
 export async function createAgentRevisionRequest(data: AppData, args: Record<string, unknown>, runtime: AgentRuntimeData) {
-  checkRevisionFields(args, [...revisionWriteFields, ...revisionHashFields, 'chapterId', 'draftId', 'sessionId', 'type', 'instruction', 'targetRange'])
+  checkRevisionFields(args, [...revisionWriteFields, ...revisionHashFields, 'chapterId', 'draftId', 'sessionId', 'type', 'instruction', 'targetRange', 'selections'])
   const projectId = findProjectId(data, args)
   const identity = commandIdentity(args, 'create_revision_request', projectId)
   const prior = replayRevisionOperation(data, projectId, identity)
@@ -31,6 +33,8 @@ export async function createAgentRevisionRequest(data: AppData, args: Record<str
   const selectedType = revisionTypeOptions.find((item) => item.value === type)
   if (!selectedType) throw new Error('Unsupported revision type.')
   const instruction = rawRevisionText(args, 'instruction')
+  if (args.targetRange !== undefined && args.selections !== undefined) throw new Error('targetRange 和 selections 不能同时使用。')
+  const selectionPlan = args.selections === undefined ? undefined : buildSelectedRevisionPlan(resolved.body, args.selections)
   const targetRange = args.targetRange === undefined ? '' : rawRevisionText(args, 'targetRange')
   if (targetRange && !findRewriteRange(resolved.body, targetRange)) throw new Error('Local revision target must match the source exactly once.')
   const timestamp = new Date().toISOString()
@@ -43,7 +47,7 @@ export async function createAgentRevisionRequest(data: AppData, args: Record<str
   if (session.status !== 'active' || session.chapterId !== chapterId || session.sourceDraftId !== draftId) throw new Error('RevisionSession source is different or no longer active.')
   const request: RevisionRequest = {
     id: `${identity.id}-request`, sessionId: session.id, type: selectedType.value, instruction, targetRange,
-    sourceDraftContentHash: resolved.source.sourceContentHash, createdAt: timestamp
+    ...(selectionPlan ? { selectionPlan } : {}), sourceDraftContentHash: resolved.source.sourceContentHash, createdAt: timestamp
   }
   if (data.revisionRequests.some((item) => item.id === request.id)) throw new Error('Revision request ID collision.')
   const audit: RevisionAudit = {
@@ -76,6 +80,7 @@ export async function createManualAgentRevisionVersion(data: AppData, args: Reco
   checkSourceHashes(resolved.source, args)
   checkKnownAgentSource(data, resolved.source, 'request', request.id, revisionFingerprint(request))
   if (request.sourceDraftContentHash && request.sourceDraftContentHash !== resolved.source.sourceContentHash) throw new Error('Revision request belongs to an older source.')
+  if (request.selectionPlan) throw new Error('局部修订不能用手写整章替代，请用 agent.generateRevisionVersion 重写选区。')
   if (request.targetRange) throw new Error('Manual revision versions replace the full text; create a request without targetRange.')
   const body = rawRevisionText(args, 'body')
   if (body === resolved.body) throw new Error('Manual revision body matches the source.')
@@ -107,6 +112,7 @@ export async function editAgentRevisionVersion(data: AppData, args: Record<strin
   const prior = replayRevisionOperation(data, projectId, identity)
   if (prior?.versionId) return { ...readRevisionVersion(data, projectId, prior.versionId), replayed: true }
   const { version, session, request } = revisionVersion(data, projectId, requiredString(args, 'versionId'))
+  if (request.selectionPlan) throw new Error('不能用整章文字覆盖局部修订候选。请按修改意见重新选择原文并生成新候选。')
   assertRevisionBatchTarget(data, revisionRun(data, projectId, identity.agentRunId), session.chapterId, 'prepare')
   if (session.status !== 'active' || !['draft', 'pending'].includes(version.status)) throw new Error('Only active draft/pending revision versions can be edited.')
   if (revisionFingerprint(version) !== requiredString(args, 'expectedVersionHash')) throw new Error('Revision candidate changed before editing.')
@@ -130,4 +136,30 @@ export async function editAgentRevisionVersion(data: AppData, args: Record<strin
   ] }, identity.id, audit, requiredString(args, 'reason'))
   const saved = await saveAgentRuntimeData(next, runtime)
   return { ...readRevisionVersion(next, projectId, nextVersion.id), saved, replayed: false }
+}
+
+export async function rejectAgentRevisionVersion(data: AppData, args: Record<string, unknown>, runtime: AgentRuntimeData) {
+  checkRevisionFields(args, [...revisionWriteFields, ...revisionHashFields, 'versionId', 'expectedVersionHash', 'expectedSelectionDiffHash'])
+  const projectId = findProjectId(data, args)
+  const identity = commandIdentity(args, 'reject_revision_version', projectId)
+  const prior = replayRevisionOperation(data, projectId, identity)
+  if (prior?.versionId) return { versionId: prior.versionId, status: 'rejected', formalCommit: false, replayed: true }
+  const candidate = revisionVersion(data, projectId, requiredString(args, 'versionId'))
+  const { session, request, version } = candidate
+  const source = resolveRevisionSource(data, projectId, session.chapterId, session.sourceDraftId)
+  assertRevisionWritable(source)
+  assertRevisionBatchTarget(data, revisionRun(data, projectId, identity.agentRunId), session.chapterId, 'prepare')
+  if (session.status !== 'active' || !['pending', 'draft'].includes(version.status) ||
+    revisionFingerprint(version) !== requiredString(args, 'expectedVersionHash')) throw new Error('只能拒绝当前待决定的修订候选。')
+  checkSourceHashes(source.source, args)
+  checkVersionSource(version, source)
+  checkKnownAgentSource(data, source.source, 'version', version.id, revisionFingerprint(version))
+  requireSelectionDiff(candidate, source, args.expectedSelectionDiffHash)
+  const audit: RevisionAudit = { schemaVersion: 1, actor: { kind: 'agent', agentRunId: identity.agentRunId },
+    operation: 'reject_revision_version', commandHash: identity.hash, source: source.source, requestId: request.id,
+    requestHash: revisionFingerprint(request), sessionId: session.id, versionId: version.id, versionHash: revisionFingerprint(version) }
+  const next = recordRevisionOperation({ ...data, revisionVersions: data.revisionVersions.map(item => item.id === version.id
+    ? { ...item, status: 'rejected' as const, updatedAt: new Date().toISOString() } : item) }, identity.id, audit, requiredString(args, 'reason'))
+  const saved = await saveAgentRuntimeData(next, runtime)
+  return { versionId: version.id, status: 'rejected', formalCommit: false, replayed: false, saved }
 }

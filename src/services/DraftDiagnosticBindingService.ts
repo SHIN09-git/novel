@@ -97,7 +97,8 @@ export function invalidateDraftDiagnosticsAfterChange(
   data: AppData,
   draftId: string,
   nextBody: string,
-  updatedAt: string
+  updatedAt: string,
+  selectedRevisionVersionId?: string
 ): AppData {
   const draft = data.generatedChapterDrafts.find((item) => item.id === draftId)
   if (!draft || draft.body === nextBody) return data
@@ -107,7 +108,7 @@ export function invalidateDraftDiagnosticsAfterChange(
   return {
     ...data,
     generatedChapterDrafts: data.generatedChapterDrafts.map((item) =>
-      item.id === draftId ? { ...item, body: nextBody, updatedAt } : item
+      item.id === draftId ? { ...item, body: nextBody, updatedAt, ...(selectedRevisionVersionId ? { selectedRevisionVersionId } : {}) } : item
     ),
     chapterGenerationSteps: data.chapterGenerationSteps.map((step) => {
       if (step.jobId !== jobId || !DIAGNOSTIC_STEP_TYPES.has(step.type)) return step

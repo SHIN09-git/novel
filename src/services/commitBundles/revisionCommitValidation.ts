@@ -2,6 +2,9 @@ import type { AppData, RevisionCommitBundle } from '../../shared/types'
 import { canAcceptRevisionVersionStatus } from '../../shared/revisionVersionPolicy'
 import { assertRevisionSourceRecordsMatch } from '../RevisionSourceBindingService'
 import { assertRevisionFitsHardCanon } from '../HardCanonPreflight'
+import { inspectSelectedRevision } from '../revision/selectedRevision'
+import { draftContentHash } from '../DraftDiagnosticBindingService'
+import { qualityGateEffectivelyPassed } from '../../shared/qualityGatePolicy'
 import { validateRevisionCommitLinks } from './revisionCommitLinks'
 import { validateRevisionActorReferences, validateRevisionCommitActor } from './revisionCommitActor'
 import {
@@ -199,6 +202,24 @@ function validateRevisionRecords(
     if (existingVersion) {
       const chapter = existingData.chapters.find((item) => item.id === bundle.chapterId && item.projectId === bundle.projectId)!
       assertRevisionSourceRecordsMatch(existingVersion, existingSession, chapter, existingData.generatedChapterDrafts)
+      const request = existingData.revisionRequests.find(item => item.id === existingVersion.requestId && item.sessionId === sessionId)
+      if (request?.selectionPlan || existingVersion.selectionEditLengths) {
+        if (!request?.selectionPlan || existingSession.sourceDraftId || bundle.afterText !== existingVersion.body ||
+          (bundle.revisionVersion && (bundle.revisionVersion.requestId !== request.id ||
+            JSON.stringify(bundle.revisionVersion.selectionEditLengths) !== JSON.stringify(existingVersion.selectionEditLengths)))) {
+          throw new Error('局部修订必须来自当前正式章节的原始选区和已审候选；待审草稿不能直接写回。')
+        }
+        inspectSelectedRevision(request.selectionPlan, chapter.body, bundle.afterText, existingVersion.selectionEditLengths)
+        const gate = existingData.qualityGateReports.find(r => r.id === bundle.qualityGateReportId)
+        const review = existingData.consistencyReviewReports.find(r => r.id === bundle.consistencyReviewReportId)
+        if (!gate || !review || gate.projectId !== chapter.projectId || gate.chapterId !== chapter.id ||
+          gate.revisionReview?.revisionVersionId !== versionId || gate.revisionReview?.consistencyReviewReportId !== review.id ||
+          (bundle.actor && gate.revisionReview?.agentRunId !== bundle.actor.agentRunId) ||
+          review.projectId !== chapter.projectId || review.chapterId !== chapter.id || review.jobId !== gate.jobId ||
+          gate.draftContentHash !== draftContentHash(bundle.afterText) || review.draftContentHash !== gate.draftContentHash ||
+          review.severitySummary === 'high' || review.issues.some(issue => issue.severity === 'high') ||
+          !qualityGateEffectivelyPassed(gate)) throw new Error('局部修订须先通过与当前候选匹配的审稿和质量门禁。')
+      }
     }
   }
 }

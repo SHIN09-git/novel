@@ -98,6 +98,8 @@ const tests = [
   ['validate-revision-source-binding.mjs'],
   ['validate-revision-request-relocation.mjs'],
   ['validate-agent-revision-tools.mjs'],
+  ['validate-selected-revision-contract.mjs'],
+  ['validate-agent-selected-revision.mjs'],
   ['validate-agent-chapter-settlement.mjs'],
   ['validate-agent-build-cache.mjs'],
   ['validate-version-chain-restore.mjs'],

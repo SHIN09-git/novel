@@ -34,6 +34,18 @@ export type RevisionScope = 'full' | 'local'
 
 export type RevisionVersionStatus = 'pending' | 'draft' | 'accepted' | 'rejected' | 'superseded'
 
+export interface RevisionSelection {
+  start: number
+  text: string
+  keep: string[]
+  instruction?: string
+}
+
+export interface RevisionSelectionPlan {
+  sourceHash: string
+  ranges: RevisionSelection[]
+}
+
 export interface RevisionGenerationRequest {
   type: RevisionRequestType
   instruction: string
@@ -42,6 +54,8 @@ export interface RevisionGenerationRequest {
   targetRange?: string
   /** Only set for a local wording pass that explicitly requests nearby paragraphs. */
   nearbyStyleOffset?: number
+  selectionPlan?: RevisionSelectionPlan
+  selectionReferenceScope?: 'full_chapter' | 'nearby_paragraphs'
 }
 
 export interface RevisionCommitBundle {
@@ -108,6 +122,7 @@ export interface RevisionRequest {
   sessionId: ID
   type: RevisionRequestType
   targetRange: string
+  selectionPlan?: RevisionSelectionPlan
   instruction: string
   relocatedFromRequestId?: ID
   sourceEditorialVerdictId?: ID
@@ -121,6 +136,7 @@ export interface RevisionResult {
   changedSummary: string
   risks: string
   preservedFacts: string
+  selectionEditLengths?: number[]
 }
 
 export interface RevisionVersion {
@@ -136,6 +152,8 @@ export interface RevisionVersion {
   sourceContentHash?: string
   sourceChapterContentHash?: string
   responseScope?: 'as_requested' | 'broader_than_requested'
+  /** Output lengths for the editable slots. All other text comes from the exact bound source. */
+  selectionEditLengths?: number[]
   status: RevisionVersionStatus
   createdAt: string
   updatedAt: string

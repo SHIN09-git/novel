@@ -60,6 +60,28 @@ Agent 可以当导演，让工作台配置的主笔模型写正文。只想加�
 
 复现五章交接对照：分别运行 `node scripts/validate-agent-director-journey.mjs --work-items --sqlite` 和 `node scripts/validate-agent-director-journey.mjs --agent-prose --sqlite`。同一组虚构章节，默认流程为 32 次工具调用、21 次模拟模型请求；仅第四章交给 Agent 时为 34 次、20 次。两组均逐章正式提交 5 章。差额是读交接单和交稿多两次工具调用，工作台少一次正文请求；不代表 Agent 自身写作免费或作品质量更高。
 
+### 局部修订：只让模型改选中的文字
+
+用 `agent.getRevisionSessions` 取当前章节或待审草稿的来源指纹；从这份原稿逐字引用要改的文字。调用 `agent.createRevisionRequest` 时，除项目、章节或草稿、运行编号、操作编号、理由及来源指纹外，传入如下创作要求：
+
+```json
+{
+  "type": "custom",
+  "instruction": "保留人物已知的信息，让对话更紧凑。",
+  "selections": [
+    { "text": "他摸了摸门框。“我没带钥匙。”他又解释了一遍。", "keep": ["“我没带钥匙。”"], "instruction": "删去重复解释，不替他说出原因。" },
+    { "text": "她很想回答，可她最后还是没有开口。", "instruction": "保留沉默，删去对心情的解释。" }
+  ]
+}
+```
+
+1. 调用 `agent.generateRevisionVersion`，使用上一步的请求编号和指纹。工作台的修订模型一次处理这些选区。默认提供选中字句与项目参考；只有需要时才传 `referenceScope: "nearby_paragraphs"` 或 `"full_chapter"`。多给参考不会扩大可改范围。模型不返回整章；工作台从原稿插回保留句和未选正文，包括原有换行和空格。
+2. 调用 `agent.getRevisionSelectionDiff` 查看每处原文、改文和保留句，记下 `selectionDiffHash`。不满意可调用 `agent.rejectRevisionVersion`，或保留待定，正文都不会改变。拒绝时与下述决定一样，用 `expectedSelectionDiffHash` 传回刚读的差异指纹。
+3. **正式章节**：调用 `agent.reviewRevisionVersion`。把通过审稿的 `expectedQualityGateReportId` 和差异指纹传给 `agent.previewRevisionCommit`，核对预览后再用 `agent.applyApprovedRevisionCommit` 提交。提交新增章节版本，旧版可恢复。多选区使用全章审稿。
+4. **待审草稿**：用 `agent.applyRevisionToDraft` 传回差异指纹。这只更新草稿；必须按返回的工作单重审新稿并过门禁，之后才能采纳为正式正文。
+
+同一引文出现多次时，用 `occurrence: 2` 表示第二次，也可以用从零开始的 UTF-16 偏移 `start`，两者不要同时传。每条 `keep` 须在所属选区内逐字且唯一；有重复时可把引文延长到可定位。选区可以不相邻，但不能重叠。原稿变化后应重新读取和选取；旧差异不能套到新稿。原来的 `targetRange` 仍可用，但不能与 `selections` 混用。
+
 ### 相邻章节联合精校（Preview.23 起）
 
 1. 用 `agent.startBookRevisionBatch({ projectId, operationId, goal, chapterIds, stageNeighbors: true })` 开批次。可以先给后章创建请求和修订候选。未启用此选项的批次沿用原顺序。

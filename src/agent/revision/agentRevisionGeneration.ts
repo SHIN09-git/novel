@@ -1,5 +1,7 @@
 import type { AppData, RevisionVersion } from '../../shared/types'
 import { AIService } from '../../services/AIService'
+import { HardCanonPackService } from '../../services/HardCanonPackService'
+import { inspectSelectedRevision, selectionLayout } from '../../services/revision/selectedRevision'
 import { resolvePipelineRoleSettings, resolvePipelineRunSettings } from '../../services/PipelineRunContextService'
 import { normalizePipelineAIModelOverride } from '../../shared/normalizers/pipelineRunConfig'
 import { projectData } from '../../renderer/src/utils/projectData'
@@ -41,15 +43,18 @@ export async function generateAgentRevisionVersion(
   checkKnownAgentSource(data, resolved.source, 'request', request.id, revisionFingerprint(request))
   if (request.sourceDraftContentHash && request.sourceDraftContentHash !== resolved.source.sourceContentHash) throw new Error('Revision request belongs to an older source.')
   const range = request.targetRange ? findRewriteRange(resolved.body, request.targetRange) : null
+  const plan = request.selectionPlan
+  if (plan) selectionLayout(plan, resolved.body)
   if (request.targetRange && !range) throw new Error('Local revision target must match the source exactly once.')
   if (args.referenceScope !== undefined && args.referenceScope !== 'full_chapter' && args.referenceScope !== 'nearby_paragraphs') {
     throw new Error('referenceScope must be full_chapter or nearby_paragraphs.')
   }
   const nearbyStyle = args.referenceScope === 'nearby_paragraphs'
-  if (nearbyStyle && (!range || request.type !== 'polish_style')) throw new Error('nearby_paragraphs requires a polish_style request with a unique targetRange.')
+  if (nearbyStyle && !plan && (!range || request.type !== 'polish_style')) throw new Error('nearby_paragraphs requires selections or a polish_style request with a unique targetRange.')
   const scoped = projectData(data, projectId)
   const project = data.projects.find((item) => item.id === projectId)!
-  const context = buildRevisionAiContext({ ...scoped, project, selectedChapter: resolved.chapter ?? null, selectedDraft: resolved.draft ?? null })
+  const baseContext = buildRevisionAiContext({ ...scoped, project, selectedChapter: resolved.chapter ?? null, selectedDraft: resolved.draft ?? null })
+  const context = plan ? [baseContext, HardCanonPackService.buildHardCanonPromptBlock(data, projectId).body].filter(Boolean).join('\n\n') : baseContext
   const sourceRun = resolved.draft ? scoped.chapterGenerationJobs.find((job) => job.id === resolved.draft!.jobId) : undefined
   const roleSettings = resolvePipelineRoleSettings(sourceRun?.aiRunConfig, data.settings, 'revision')
   const base = resolvePipelineRunSettings(sourceRun?.aiRunConfig, data.settings)
@@ -66,21 +71,24 @@ export async function generateAgentRevisionVersion(
   })
   const result = await ai.generateRevision({
     type: request.type, instruction: request.instruction, fullChapterText: resolved.body,
-    revisionScope: range ? 'local' : 'full', ...(range ? { targetRange: range.text, ...(nearbyStyle ? { nearbyStyleOffset: range.start } : {}) } : {})
+    revisionScope: plan || range ? 'local' : 'full', ...(range ? { targetRange: range.text, ...(nearbyStyle ? { nearbyStyleOffset: range.start } : {}) } : {}),
+    ...(plan ? { selectionPlan: plan, selectionReferenceScope: args.referenceScope } : {})
   }, context, { runId: aiRunId, clientCallId: identity.id })
   if (!result.ok || !result.usedAI || !result.data?.revisedText.trim()) {
-    throw new Error(!result.usedAI ? 'AI did not generate a revision; no fallback prose was saved.' :
+    throw new Error(plan && result.error ? result.error : !result.usedAI ? 'AI did not generate a revision; no fallback prose was saved.' :
       result.error || 'AI did not return revision prose; no candidate was saved.')
   }
   const broader = Boolean(range && looksLikeFullChapterRevision(resolved.body, range.text, result.data.revisedText))
   const body = range && !broader
     ? resolved.body.slice(0, range.start) + result.data.revisedText + resolved.body.slice(range.end)
     : result.data.revisedText
+  if (plan) inspectSelectedRevision(plan, resolved.body, body, result.data.selectionEditLengths)
   const timestamp = new Date().toISOString()
   const version: RevisionVersion = {
     id: `${identity.id}-version`, sessionId: session.id, requestId: request.id,
     title: `${resolved.draft?.title ?? resolved.chapter?.title ?? 'Revision'} - ${request.type}`,
     body, changedSummary: result.data.changedSummary, risks: result.data.risks, preservedFacts: result.data.preservedFacts,
+    ...(plan ? { selectionEditLengths: result.data.selectionEditLengths } : {}),
     sourceContentHash: resolved.source.sourceContentHash,
     ...(resolved.source.sourceChapterContentHash !== null ? { sourceChapterContentHash: resolved.source.sourceChapterContentHash } : {}),
     responseScope: broader ? 'broader_than_requested' : 'as_requested', status: 'pending', createdAt: timestamp, updatedAt: timestamp
@@ -97,6 +105,7 @@ export async function generateAgentRevisionVersion(
   if (replay?.versionId) return { ...readRevisionVersion(current.data, projectId, replay.versionId), replayed: true }
   const freshSource = resolveRevisionSource(current.data, projectId, session.chapterId, session.sourceDraftId)
   assertRevisionWritable(freshSource)
+  if (plan && freshSource.body !== resolved.body) throw new Error('生成期间原稿已变化，未保存局部候选，请重新选取原文。')
   // A concurrent text edit makes this paid candidate stale, not transferable. Preview/commit
   // verify its original hashes. A reassigned draft/job, however, is no longer the same source.
   if (freshSource.source.chapterId !== resolved.source.chapterId ||

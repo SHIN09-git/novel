@@ -6,6 +6,7 @@ import { NoveltyDetector } from '../../services/NoveltyDetector'
 import { resolvePipelineRoleSettings, resolvePipelineRunSettings } from '../../services/PipelineRunContextService'
 import { QualityGateService } from '../../services/QualityGateService'
 import { QualityGateAI } from '../../services/ai/QualityGateAI'
+import { inspectSelectedRevision } from '../../services/revision/selectedRevision'
 import { qualityGateEffectivelyPassed } from '../../shared/qualityGatePolicy'
 import { redactSensitiveText } from '../../shared/errorUtils'
 import type { AppData, QualityGateReport } from '../../shared/types'
@@ -16,6 +17,7 @@ import { claimAgentJobExecution } from '../agentJobExecution'
 import { findProjectId, readOptions, requiredString } from '../tools/agentToolArguments'
 import { redactCandidateValue } from '../tools/agentCandidateDecisionOutput'
 import { latestRevisionReview, revisionReviewBasis } from './agentRevisionReviewEvidence'
+import { assertFormalSelectionMode } from './agentRevisionSelection'
 import {
   assertRevisionWritable, checkKnownAgentSource, checkRevisionFields, checkSourceHashes, checkVersionSource,
   commandIdentity, resolveRevisionSource, revisionCommonFields, revisionFingerprint, revisionHashFields, revisionRun,
@@ -24,7 +26,9 @@ import {
 
 function subject(data: AppData, projectId: string, runId: string, args: Record<string, unknown>) {
   const run = revisionRun(data, projectId, runId)
-  const { session, version } = revisionVersion(data, projectId, requiredString(args, 'versionId'))
+  const candidate = revisionVersion(data, projectId, requiredString(args, 'versionId'))
+  const { session, version, request } = candidate
+  assertFormalSelectionMode(candidate, args.mode)
   const resolved = resolveRevisionSource(data, projectId, session.chapterId, session.sourceDraftId)
   assertRevisionWritable(resolved)
   if (!resolved.chapter || session.status !== 'active' || !['pending', 'draft'].includes(version.status)) {
@@ -34,6 +38,7 @@ function subject(data: AppData, projectId: string, runId: string, args: Record<s
   if (versionHash !== requiredString(args, 'expectedVersionHash')) throw new Error('修订版本已变化。')
   checkSourceHashes(resolved.source, args)
   checkVersionSource(version, resolved)
+  if (request.selectionPlan) inspectSelectedRevision(request.selectionPlan, resolved.body, version.body, version.selectionEditLengths)
   checkKnownAgentSource(data, resolved.source, 'version', version.id, versionHash)
   assertRevisionBatchTarget(data, run, resolved.chapter.id)
   return { chapter: resolved.chapter, version, versionHash, sourceJobId: resolved.source.sourceJobId }

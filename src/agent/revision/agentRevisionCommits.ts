@@ -1,4 +1,4 @@
-import type { AgentActionPreview, AppData, RevisionCommitBundle } from '../../shared/types'
+import type { AgentActionPreview, AppData, Chapter, RevisionCommitBundle } from '../../shared/types'
 import { draftContentHash } from '../../services/DraftDiagnosticBindingService'
 import { AgentAuthorizationService } from '../../main/services/AgentAuthorizationService'
 import { applyRevisionCommitBundleToAppData, buildRevisionCommitBundle, validateRevisionCommitBundle } from '../../services/RevisionCommitBundleService'
@@ -8,6 +8,7 @@ import { saveAgentRevisionCommitBundle, saveAgentRuntimeData, type AgentRuntimeD
 import { findProjectId, requiredString } from '../tools/agentToolArguments'
 import { assertRevisionBatchTarget, firstPendingRunTarget } from '../agentBatchWriteback'
 import { requirePassingRevisionReview } from './agentRevisionReviewEvidence'
+import { assertFormalSelectionMode, requireSelectionDiff } from './agentRevisionSelection'
 import { summaryErratum } from './surgicalErrata'
 import {
   assertRevisionWritable, checkKnownAgentSource, checkRevisionFields, checkSourceHashes, checkVersionSource, commandIdentity,
@@ -16,8 +17,11 @@ import {
   type RevisionAudit
 } from './agentRevisionModel'
 
+type CommitAudit = RevisionAudit & { selectionDiffHash?: string }
+type Candidate = ReturnType<typeof revisionVersion>
+
 function previewOutput(preview: AgentActionPreview) {
-  const binding = revisionAudit(preview.evidence)
+  const binding: CommitAudit = revisionAudit(preview.evidence)
   return { preview, binding, previewHash: revisionFingerprint(binding), formalCommit: preview.status === 'applied' }
 }
 
@@ -36,22 +40,43 @@ function buildPreviewBundle(data: AppData, preview: AgentActionPreview, audit: R
     consistencyReviewReportId: audit.consistencyReviewReportId } : {}) }
 }
 
-function validateCurrentPreview(data: AppData, preview: AgentActionPreview, audit: RevisionAudit) {
-  const { version, session, request } = revisionVersion(data, preview.projectId, audit.versionId!)
+function validateCommitSource(data: AppData, candidate: Candidate, resolved: ReturnType<typeof resolveRevisionSource>, expectedDiff: unknown) {
+  const { version, session } = candidate
   if (session.status !== 'active' || !['pending', 'draft'].includes(version.status)) throw new Error('Revision candidate/session is no longer active.')
-  if (session.id !== audit.sessionId || request.id !== audit.requestId || revisionFingerprint(request) !== audit.requestHash ||
-    revisionFingerprint(version) !== audit.versionHash) throw new Error('Revision preview candidate or request changed.')
-  const resolved = resolveRevisionSource(data, preview.projectId, session.chapterId, session.sourceDraftId)
+  assertFormalSelectionMode(candidate)
   assertRevisionWritable(resolved)
   checkVersionSource(version, resolved)
   checkKnownAgentSource(data, resolved.source, 'version', version.id, revisionFingerprint(version))
-  if (revisionFingerprint(resolved.source) !== revisionFingerprint(audit.source)) throw new Error('Revision preview source binding changed.')
   if (!resolved.chapter) throw new Error('An unlinked draft can hold candidates but needs a chapter before formal revision commit.')
-  return { chapter: resolved.chapter, version }
+  return { chapter: resolved.chapter, candidate, selectionDiffHash: requireSelectionDiff(candidate, resolved, expectedDiff) }
+}
+
+function validateCurrentPreview(data: AppData, preview: AgentActionPreview, audit: CommitAudit) {
+  const candidate = revisionVersion(data, preview.projectId, audit.versionId!)
+  const { session, request, version } = candidate
+  if (session.id !== audit.sessionId || request.id !== audit.requestId || revisionFingerprint(request) !== audit.requestHash ||
+    revisionFingerprint(version) !== audit.versionHash) throw new Error('Revision preview candidate or request changed.')
+  const resolved = resolveRevisionSource(data, preview.projectId, session.chapterId, session.sourceDraftId)
+  if (revisionFingerprint(resolved.source) !== revisionFingerprint(audit.source)) throw new Error('Revision preview source binding changed.')
+  return validateCommitSource(data, candidate, resolved, audit.selectionDiffHash)
+}
+
+function requireCommitReview(data: AppData, runId: string, chapter: Chapter, candidate: Candidate, reportId?: string) {
+  const review = requirePassingRevisionReview(data, runId, chapter, candidate.version, reportId)
+  if (candidate.request.selectionPlan) {
+    const quality = data.qualityGateReports.find(item => item.id === review.qualityGateReportId)
+    assertFormalSelectionMode(candidate, quality?.revisionReview?.mode)
+    const consistency = data.consistencyReviewReports.find(item => item.id === review.consistencyReviewReportId &&
+      item.jobId === runId && item.projectId === chapter.projectId && item.chapterId === chapter.id)
+    if (!consistency || consistency.severitySummary === 'high' || consistency.issues.some(issue => issue.severity === 'high')) {
+      throw new Error('严格选区修订未通过当前一致性审稿，请核对报告并重审。')
+    }
+  }
+  return review
 }
 
 export async function previewAgentRevisionCommit(data: AppData, args: Record<string, unknown>, runtime: AgentRuntimeData) {
-  checkRevisionFields(args, [...revisionWriteFields, ...revisionHashFields, 'versionId', 'expectedVersionHash', 'expectedQualityGateReportId', 'updateSummaryIfAffected'])
+  checkRevisionFields(args, [...revisionWriteFields, ...revisionHashFields, 'versionId', 'expectedVersionHash', 'expectedSelectionDiffHash', 'expectedQualityGateReportId', 'updateSummaryIfAffected'])
   if (args.updateSummaryIfAffected !== undefined && typeof args.updateSummaryIfAffected !== 'boolean') throw new Error('updateSummaryIfAffected 必须为布尔值。')
   const projectId = findProjectId(data, args)
   const identity = commandIdentity(args, 'preview_revision_commit', projectId)
@@ -63,45 +88,41 @@ export async function previewAgentRevisionCommit(data: AppData, args: Record<str
     return { ...previewOutput(existing), replayed: true }
   }
   if (data.agentActionPreviews.some((item) => item.id === previewId)) throw new Error('Revision preview ID collision.')
-  const { version, session, request } = revisionVersion(data, projectId, requiredString(args, 'versionId'))
+  const candidate = revisionVersion(data, projectId, requiredString(args, 'versionId'))
+  const { version, session, request } = candidate
   if (requiredString(args, 'expectedVersionHash') !== revisionFingerprint(version)) throw new Error('Revision candidate changed before preview.')
   const source = resolveRevisionSource(data, projectId, session.chapterId, session.sourceDraftId)
   checkSourceHashes(source.source, args)
-  checkKnownAgentSource(data, source.source, 'version', version.id, revisionFingerprint(version))
+  const { chapter, selectionDiffHash } = validateCommitSource(data, candidate, source, args.expectedSelectionDiffHash)
   const run = revisionRun(data, projectId, identity.agentRunId)
   assertRevisionBatchTarget(data, run, session.chapterId)
-  const requiresReview = run.mode === 'book_revision' || Boolean(runtime.storagePath &&
+  const requiresReview = Boolean(request.selectionPlan) || run.mode === 'book_revision' || Boolean(runtime.storagePath &&
     await new AgentAuthorizationService(runtime.userDataPath).requiresReviewedCommits(runtime.storagePath, projectId))
   const reviewId = args.expectedQualityGateReportId === undefined ? undefined : requiredString(args, 'expectedQualityGateReportId')
-  let review
-  if (requiresReview || reviewId) {
-    if (!source.chapter) throw new Error('必须为正式章节准备修订。')
-    review = requirePassingRevisionReview(data, run.id, source.chapter, version, reviewId)
-  }
+  const review = requiresReview || reviewId ? requireCommitReview(data, run.id, chapter, candidate, reviewId) : undefined
   if (args.updateSummaryIfAffected && (!review || !data.qualityGateReports.some(r =>
     r.id === reviewId && r.revisionReview?.mode === 'surgical_errata'))) throw new Error('仅已通过局部勘误审稿的候选可同步章摘要。')
-  const summaryEdit = args.updateSummaryIfAffected && source.chapter
-    ? summaryErratum(source.chapter.body, version.body, source.chapter.summary) : null
-  const audit: RevisionAudit = {
+  const summaryEdit = args.updateSummaryIfAffected ? summaryErratum(chapter.body, version.body, chapter.summary) : null
+  const audit: CommitAudit = {
     schemaVersion: 1, actor: { kind: 'agent', agentRunId: identity.agentRunId }, operation: 'preview_revision_commit',
     commandHash: identity.hash, source: source.source, sessionId: session.id, requestId: request.id,
     requestHash: revisionFingerprint(request), versionId: version.id, versionHash: revisionFingerprint(version), candidateContentHash: draftContentHash(version.body),
-    ...(review ?? {}), ...(summaryEdit ? { summaryEdit } : {})
+    ...(selectionDiffHash ? { selectionDiffHash } : {}), ...(review ?? {}), ...(summaryEdit ? { summaryEdit } : {})
   }
   const timestamp = new Date().toISOString()
   const preview: AgentActionPreview = {
     id: previewId, agentRunId: identity.agentRunId, projectId, chapterId: session.chapterId || null,
     jobId: source.draft?.jobId ?? null, actionType: 'revision_commit', status: 'pending',
     summary: args.updateSummaryIfAffected ? (summaryEdit ? '提交正文，并同步预览中明确匹配的章摘要原句。' : '提交正文；章摘要没有唯一匹配的原句，保持原样。') :
+      request.selectionPlan ? `提交已核对的 ${request.selectionPlan.ranges.length} 个选区中的改动，保留锁定文字和选区外正文。` :
       'Replace the bound chapter body with this revision candidate; no canon or memory changes.',
-    riskLevel: 'medium', diffSummary: [`Body: ${source.chapter?.body.length ?? 0} -> ${version.body.length} characters.`,
+    riskLevel: 'medium', diffSummary: [`Body: ${chapter.body.length} -> ${version.body.length} characters.`,
       ...(version.responseScope === 'broader_than_requested' ? ['AI response is broader than the requested selection; explicit whole-chapter acknowledgement required.'] : [])],
     affectedIds: [session.id, request.id, version.id, session.chapterId, session.sourceDraftId ?? ''].filter(Boolean),
     requiresHumanApproval: false, recommendation: 'revise', reason: requiredString(args, 'reason'),
     evidence: revisionEvidence(audit), createdAt: timestamp, updatedAt: timestamp, schemaVersion: 1
   }
   const next = recordRevisionOperation({ ...data, agentActionPreviews: [...data.agentActionPreviews, preview] }, identity.id, audit, preview.reason)
-  validateCurrentPreview(next, preview, audit)
   validateRevisionCommitBundle(buildPreviewBundle(next, preview, audit), next)
   const saved = await saveAgentRuntimeData(next, runtime)
   return { ...previewOutput(preview), saved, replayed: false }
@@ -127,7 +148,7 @@ export async function applyApprovedAgentRevisionCommit(data: AppData, args: Reco
   const run = revisionRun(data, projectId, agentRunId)
   const preview = data.agentActionPreviews.find((item) => item.id === requiredString(args, 'previewId') && item.projectId === projectId && item.agentRunId === agentRunId)
   if (!preview || preview.actionType !== 'revision_commit' || preview.status === 'dismissed' || preview.recommendation !== 'revise') throw new Error('Revision preview is unavailable for this Agent/project.')
-  const audit = revisionAudit(preview.evidence)
+  const audit: CommitAudit = revisionAudit(preview.evidence)
   if (audit.actor.agentRunId !== agentRunId || audit.source.projectId !== projectId || audit.source.chapterId !== preview.chapterId || audit.operation !== 'preview_revision_commit') {
     throw new Error('Revision preview scope binding is invalid.')
   }
@@ -135,6 +156,7 @@ export async function applyApprovedAgentRevisionCommit(data: AppData, args: Reco
     throw new Error('Confirm the exact revision preview hash. This is an Agent acknowledgement, not human approval.')
   }
   const committed = data.revisionCommitBundles.find((bundle) => bundle.revisionCommitId === `agent-revision-commit-${preview.id}`)
+  let strictSelection = false
   if (committed) {
     assertPersistedBundle(committed, preview, audit)
     if (preview.status === 'applied') {
@@ -142,9 +164,10 @@ export async function applyApprovedAgentRevisionCommit(data: AppData, args: Reco
     }
   } else {
     if (preview.status === 'applied') throw new Error('Applied revision preview is missing its commit.')
-    validateCurrentPreview(data, preview, audit)
+    const { candidate } = validateCurrentPreview(data, preview, audit)
+    strictSelection = Boolean(candidate.request.selectionPlan)
     assertRevisionBatchTarget(data, run, audit.source.chapterId)
-    const { version } = revisionVersion(data, projectId, audit.versionId!)
+    const { version } = candidate
     if (version.responseScope === 'broader_than_requested' && args.acceptBroaderResponse !== true) throw new Error('Explicitly acknowledge the broader whole-chapter response.')
   }
   return withAgentActionAcknowledgement({ runtime, projectId,
@@ -152,9 +175,9 @@ export async function applyApprovedAgentRevisionCommit(data: AppData, args: Reco
     action: 'apply_revision', confirmed: args.confirm === true,
     requiresGrant: preview.requiresHumanApproval || run.mode === 'book_revision' || Boolean(audit.qualityGateReportId)
   }, async (grant, reviewedCommitsRequired) => {
-  if (!committed && (reviewedCommitsRequired || run.mode === 'book_revision' || audit.qualityGateReportId)) {
-    const { chapter, version } = validateCurrentPreview(data, preview, audit)
-    const checked = requirePassingRevisionReview(data, run.id, chapter, version, audit.qualityGateReportId)
+  if (!committed && (strictSelection || reviewedCommitsRequired || run.mode === 'book_revision' || audit.qualityGateReportId)) {
+    const { chapter, candidate } = validateCurrentPreview(data, preview, audit)
+    const checked = requireCommitReview(data, run.id, chapter, candidate, audit.qualityGateReportId)
     if (checked.consistencyReviewReportId !== audit.consistencyReviewReportId) throw new Error('一致性审稿记录已变化，请刷新预览。')
   }
   const bundle = committed ?? buildPreviewBundle(data, preview, audit)

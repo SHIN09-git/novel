@@ -26,6 +26,8 @@ npm.cmd run agent:setup:codex
 
 任务、世界资料编辑和授权撤回见 [项目授权指南](./docs/AGENT_PROJECT_AUTHORIZATION.md)。只读工具必须只读打开现有数据，不初始化 schema、不切换 WAL、不写入用户数据。
 
+只改几段时，用 `agent.createRevisionRequest` 的 `selections` 指明原文，用 `keep` 锁定原句。让工作台模型生成候选后，从返回的 `readDiff` 核对逐处差异，再决定拒绝、应用到待审草稿，或通过审稿和门禁后提交正式版本。见[局部修订示例](./docs/AGENT_TOOL_API.md#局部修订只让模型改选中的文字)。
+
 ## `lieflat-less-ai-tone` 的使用边界
 
 作者明确要求“去 AI 味”“减少机器感”，或在成稿阶段选择工作台的 `reduce_ai_tone` 修订类型时，使用 `lieflat-less-ai-tone`。它只负责成稿后的语言清理，不代替章节规划、正文生成、剧情修订、一致性审稿或事实核查；默认不在初稿生成阶段调用。

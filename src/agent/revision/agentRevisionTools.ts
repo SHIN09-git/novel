@@ -1,7 +1,7 @@
 import type { AppData } from '../../shared/types'
 import type { AgentRuntimeData } from '../AgentRuntime'
 import type { AgentToolHandlerResult } from '../tools/agentToolTypes'
-import { createAgentRevisionRequest, createManualAgentRevisionVersion, editAgentRevisionVersion } from './agentRevisionCandidates'
+import { createAgentRevisionRequest, createManualAgentRevisionVersion, editAgentRevisionVersion, rejectAgentRevisionVersion } from './agentRevisionCandidates'
 import { generateAgentRevisionVersion } from './agentRevisionGeneration'
 import { applyApprovedAgentRevisionCommit, previewAgentRevisionCommit } from './agentRevisionCommits'
 import { applyAgentRevisionToDraft } from './agentPendingDraftRevision'
@@ -20,6 +20,7 @@ export async function handleRevisionWrite(name: string, args: Record<string, unk
     case 'agent.generateRevisionVersion': return { handled: true, payload: await generateAgentRevisionVersion(data, args, runtime) }
     case 'agent.createManualRevisionVersion': return { handled: true, payload: await createManualAgentRevisionVersion(data, args, runtime) }
     case 'agent.editRevisionVersion': return { handled: true, payload: await editAgentRevisionVersion(data, args, runtime) }
+    case 'agent.rejectRevisionVersion': return { handled: true, payload: await rejectAgentRevisionVersion(data, args, runtime) }
     case 'agent.previewRevisionCommit': return { handled: true, payload: await previewAgentRevisionCommit(data, args, runtime) }
     case 'agent.applyApprovedRevisionCommit': {
       const result = await applyApprovedAgentRevisionCommit(data, args, runtime)

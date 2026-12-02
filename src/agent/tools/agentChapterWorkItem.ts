@@ -6,7 +6,7 @@ import { canSetInitialWritingInput, readChapterProseHandoff } from '../../shared
 import { AgentAuthorizationService } from '../../main/services/AgentAuthorizationService'
 import { AuthorDecisionPolicyService } from '../../services/AuthorDecisionPolicyService'
 import { createBookWritebackIndex } from '../../services/BookWritebackService'
-import { hasCompleteChapterReview } from '../../services/ChapterAcceptanceReviewService'
+import { hasCompleteChapterReview, hasPassingSelectedDraftReview } from '../../services/ChapterAcceptanceReviewService'
 import { ChapterTaskContractService } from '../../services/ChapterTaskContractService'
 import { getPipelineRoleForStep } from '../../services/PipelineRunContextService'
 import { findActiveChapterByOrder } from '../../services/ChapterLifecycleService'
@@ -72,15 +72,17 @@ async function draftReview(
   const reports = (Object.keys(records) as AgentDraftReportKind[]).flatMap(kind =>
     records[kind] ? [{ kind, reportId: records[kind].id }] : [])
   const complete = hasCompleteChapterReview(review.quality, review.editorial, Boolean(job.pipelineRecipe))
-  const qualityStatus = AuthorDecisionPolicyService.assessQualityGate(review.quality && withCurrentHardCanonAudit(review.quality, canon)).status
+  const currentGate = review.quality && withCurrentHardCanonAudit(review.quality, canon)
+  const qualityStatus = AuthorDecisionPolicyService.assessQualityGate(currentGate).status
   const bookCreative = Boolean(runtime.storagePath && await new AgentAuthorizationService(runtime.userDataPath)
     .requiresReviewedCommits(runtime.storagePath, run.projectId))
   const passingReview = complete && ['passed', 'needs_review'].includes(qualityStatus) &&
     review.editorial?.status !== 'blocked' && !review.quality?.issues.some(issue => issue.type === 'manual_review_required')
-  const needsPassingReview = bookCreative && !passingReview
+  const needsPassingReview = (bookCreative && !passingReview) || Boolean(draft.selectedRevisionVersionId &&
+    !hasPassingSelectedDraftReview(complete, currentGate, review.editorial, review.consistency))
   const canonBlocked = Boolean(canon?.findings.some(finding => finding.severity === 'block'))
-  const mode = complete ? 'reviewed' as const : 'unreviewed' as const
-  const requiredActions: AgentGrantAction[] = complete ? ['accept_draft'] : ['accept_draft', 'accept_unreviewed_draft']
+  const mode = complete || draft.selectedRevisionVersionId ? 'reviewed' as const : 'unreviewed' as const
+  const requiredActions: AgentGrantAction[] = mode === 'reviewed' ? ['accept_draft'] : ['accept_draft', 'accept_unreviewed_draft']
   const canPreview = !canonBlocked && !needsPassingReview && job.status !== 'running'
   const grant = canPreview ? await authorization(runtime, run.projectId, job.targetChapterOrder, requiredActions) : null
   const editorial = [...(review.editorial?.blockers ?? []), ...(review.editorial?.advisories ?? [])]

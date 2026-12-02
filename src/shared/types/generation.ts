@@ -177,6 +177,8 @@ export interface ChapterGenerationStep {
 }
 
 export interface GeneratedChapterDraft {
+  /** A selection rewrite applied to this draft still requires current review before promotion. */
+  selectedRevisionVersionId?: ID
   writingRequestReceipt?: { mode: 'default' | 'extend' | 'compose'; requestHash: string; inputTokenEstimate: number; recipeHash?: string; repairRequestHash?: string; handoffId?: ID }
   proseSource?: 'agent_handoff'
   actorTag?: string

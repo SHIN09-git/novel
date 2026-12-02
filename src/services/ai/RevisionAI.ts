@@ -1,10 +1,12 @@
 import { AIClient } from './AIClient'
 import type { AIResult, Character, RevisionGenerationRequest, RevisionResult } from '../../shared/types'
-import { REVISION_SYSTEM_PROMPT, buildRevisionUserPrompt } from './AIPromptTemplates'
+import { REVISION_SYSTEM_PROMPT, buildRevisionUserPrompt, revisionTypeLabel } from './AIPromptTemplates'
 import { ensureRevisionResult } from './AIResponseNormalizer'
 import { validateRevisionResultSchema } from './AISchemaValidator'
 import type { AIRequestControl } from './AIJsonClient'
 import { expandSparseRevision, nearbyStyleContext, supportsSparseRevision, validateSparseRevision } from './revisionTransport'
+import { applySelectedEdits, selectionLayout } from '../revision/selectedRevision'
+import { LESS_AI_TONE_REVISION_GUIDANCE } from './LessAiToneSkill'
 
 function defaultRevisionInstruction(type: RevisionGenerationRequest['type']): string {
   const instructions: Partial<Record<RevisionGenerationRequest['type'], string>> = {
@@ -23,6 +25,23 @@ function defaultRevisionInstruction(type: RevisionGenerationRequest['type']): st
 
 export function revisionMessages(request: RevisionGenerationRequest, context: string) {
   const normalized = { ...request, instruction: request.instruction || defaultRevisionInstruction(request.type) }
+  if (request.selectionPlan) {
+    const rows = selectionLayout(request.selectionPlan, request.fullChapterText)
+    const nearby = request.selectionReferenceScope === 'nearby_paragraphs'
+    const selections = rows.map(({ range, parts }) => ({
+      ...(range.instruction ? { instruction: range.instruction } : {}),
+      ...(nearby ? { before: request.fullChapterText.slice(Math.max(0, range.start - 320), range.start).trim().split(/[\r\n]+/u).pop(),
+        after: request.fullChapterText.slice(range.start + range.text.length, range.start + range.text.length + 320).trim().split(/[\r\n]+/u)[0] } : {}),
+      parts: parts.map(p => p.id ? p : { locked: p.text })
+    }))
+    return [{ role: 'system', content: '你是小说的局部修订编辑。只改有 id 的片段。标为 locked 的文字由工作台原样插回，不要复制、移动或重写。保留故事事实和伏笔边界；只返回严格 JSON。' },
+      { role: 'user', content: [revisionTypeLabel(request.type) + '：' + normalized.instruction, context,
+        request.type === 'reduce_ai_tone' ? LESS_AI_TONE_REVISION_GUIDANCE : '',
+        request.selectionReferenceScope === 'full_chapter' ? '整章原文（只读参考）：\n' + request.fullChapterText : '',
+        '按原文顺序的选区：\n' + JSON.stringify(selections),
+        '返回 {"edits":[{"id":"片段ID","text":"此片段的替换文字"}]}。原样保留的片段不用返回；删除可改文字用空串。不得输出整章或在改文里夹带编辑说明。'
+      ].filter(Boolean).join('\n\n') }] as const
+  }
   const nearby = nearbyStyleContext(normalized)
   const system = nearby
     ? '你是小说文字编辑。只润色选区，保留原意、作者声音、人物意图、已知事实与伏笔边界。不续写，不凭空补心理、动作或设定。只输出严格 JSON。'
@@ -49,6 +68,12 @@ export class RevisionAI {
       preservedFacts: '未改动剧情事实、角色状态和伏笔状态。'
     }
     const [system, user] = revisionMessages(request, context)
+    if (request.selectionPlan) {
+      const plan = request.selectionPlan
+      return this.client.requestJson(system.content, user.content,
+        value => applySelectedEdits(plan, request.fullChapterText, value, request.type === 'reduce_ai_tone'),
+        fallback, undefined, undefined, { ...requestControl, phase: 'revision' })
+    }
     const sparse = supportsSparseRevision(request)
 
     return this.client.requestJson(

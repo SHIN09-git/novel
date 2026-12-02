@@ -53,6 +53,9 @@ export function validateCurrentAcceptanceReview(bundle: ChapterCommitBundle, dat
   validateDiagnosticBindings(bundle, data)
   const review = bundle.acceptanceReview
   const draft = data.generatedChapterDrafts.find((item) => item.id === bundle.generatedDraftId && item.projectId === bundle.projectId)
+  if (draft?.selectedRevisionVersionId && (!review || bundle.generatedDraft?.selectedRevisionVersionId !== draft.selectedRevisionVersionId)) {
+    throw new Error('局部修订草稿的正式采纳须保留修订来源和本次审稿记录。')
+  }
   const jobId = bundle.jobId ?? draft?.jobId ?? bundle.generatedDraft?.jobId
   const job = data.chapterGenerationJobs.find((item) => item.id === jobId && item.projectId === bundle.projectId)
   if (!review) {

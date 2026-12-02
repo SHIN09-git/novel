@@ -128,6 +128,8 @@ export function readChapterCommitContext(db: SqliteDatabase, b: ChapterCommitBun
         for (const key of ['qualityGateReports', 'editorialVerdicts'] as const) {
           r.scoped(key, 'job_id', jobId, inProject + " AND json_extract(json, '$.draftId') = ?", b.projectId, b.generatedDraftId ?? null)
         }
+        if (draft?.selectedRevisionVersionId) r.scoped('consistencyReviewReports', 'job_id', jobId,
+          inProject + " AND json_extract(json, '$.draftId') = ?", b.projectId, b.generatedDraftId ?? null)
       } else {
         // Only legacy adoption checks the first prose step for an incomplete fragment.
         r.scoped('chapterGenerationSteps', 'job_id', jobId, " AND json_extract(json, '$.type') = 'generate_chapter_draft'")
@@ -156,6 +158,7 @@ export function readRevisionCommitContext(db: SqliteDatabase, b: RevisionCommitB
   r.ids('agentRuns', b.actor?.agentRunId)
   r.ids('agentActionPreviews', b.actor?.actionPreviewId)
   const version = r.one('revisionVersions', b.revisionVersionId ?? b.revisionVersion?.id)
+  r.ids('revisionRequests', version?.requestId as Id)
   const session = r.one('revisionSessions', (version?.sessionId as Id) ?? b.revisionSessionId ?? b.revisionSession?.id)
   r.ids('revisionSessions', b.revisionSessionId, b.revisionSession?.id)
   r.ids('generatedChapterDrafts', session?.sourceDraftId as Id, b.generatedDraft?.id)
