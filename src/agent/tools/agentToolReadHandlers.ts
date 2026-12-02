@@ -1,6 +1,7 @@
 import { AgentDecisionService } from '../AgentDecisionService'
-import { readChapterProseHandoff } from '../../shared/chapterProseHandoff'
-import { firstPendingRunTarget } from '../agentBatchWriteback'
+import { currentWritingHandoff, previewAgentWritingRequest } from '../agentWritingRequest'
+import { parseWritingInput, writingInputFingerprint } from '../../services/ai/chapterWritingRequest'
+import { resolvePipelineRoleSettings } from '../../services/PipelineRunContextService'
 import { redactCandidateValue } from './agentCandidateDecisionOutput'
 import { AgentExecutionControlService } from '../AgentExecutionControlService'
 import type { AgentRuntimeData } from '../AgentRuntime'
@@ -71,13 +72,23 @@ export function handleAgentReadTool(
   const revisionRead = handleRevisionRead(name, args, data)
   if (revisionRead.handled) return revisionRead
   switch (name) {
+    case 'agent.previewChapterWritingRequest': {
+      const jobId = requiredString(args, 'jobId')
+      const input = parseWritingInput(args.writingInput)
+      const readRefs = args.readRefs ?? []
+      if (!Array.isArray(readRefs) || readRefs.some(id => typeof id !== 'string')) throw new Error('readRefs 需要参考 ID 列表。')
+      const { messages, materials, inputHash: _base, ...preview } = previewAgentWritingRequest(data, jobId, input, readRefs)
+      const job = data.chapterGenerationJobs.find(j => j.id === jobId)!
+      const settings = resolvePipelineRoleSettings(job.aiRunConfig, data.settings, 'prose')
+      return { handled: true, payload: { ...preview, provider: settings.apiProvider, model: settings.modelName,
+        ...(args.detail === 'full' ? { messages: redactCandidateValue(messages, data) } : {}),
+        ...(materials ? { materials: redactCandidateValue(materials, data) } : {}),
+        nextAction: { tool: 'agent.generateChapterDraftFromHandoff', arguments: { agentRunId: preview.agentRunId,
+          jobId, handoffId: preview.handoffId, expectedRequestHash: preview.requestHash }, requiresInput: input ? ['writingInput'] : [] } } }
+    }
     case 'agent.getChapterDraftHandoff': {
       const jobId = requiredString(args, 'jobId')
-      const job = data.chapterGenerationJobs.find(j => j.id === jobId)
-      const run = data.agentRuns.find(r => r.projectId === job?.projectId && r.createdJobIds.includes(jobId))
-      const handoff = readChapterProseHandoff(data.chapterGenerationSteps.find(s => s.jobId === jobId && s.type === 'generate_chapter_draft'))
-      if (!run || !job?.proseMode || job.currentStep !== 'generate_chapter_draft' || !handoff ||
-        firstPendingRunTarget(data, run)?.jobId !== jobId) throw new Error('本章没有有效的主笔交接单。请读取最新工作单。')
+      const { job, run, handoff } = currentWritingHandoff(data, jobId)
       return { handled: true, payload: { projectId: job.projectId, chapterOrder: job.targetChapterOrder, jobId, agentRunId: run.id,
         kind: handoff.kind, handoffId: handoff.handoffId, inputHash: handoff.inputHash,
         ...redactCandidateValue({ messages: handoff.messages.map(({ role, content }) => ({ role, content: redactSensitiveText(content) })),
@@ -117,7 +128,13 @@ export function handleAgentReadTool(
         if (!draft) throw new Error(`Draft not found: ${id}`)
         assertAgentDraftContent(draft, requiredString(args, 'expectedDraftContentHash'))
       }
-      return { handled: true, payload: AgentReadableSummaryService.getDraftText(data, id, readOptions(args)) }
+      const payload = AgentReadableSummaryService.getDraftText(data, id, readOptions(args))
+      if (args.includeWritingInput !== true) return { handled: true, payload }
+      const draft = data.generatedChapterDrafts.find(d => d.id === id)!
+      const request = data.chapterGenerationJobs.find(j => j.id === draft.jobId && j.projectId === draft.projectId)?.writingRequest
+      const matches = request && draft.writingRequestReceipt?.recipeHash === writingInputFingerprint(request.input)
+      return { handled: true, payload: { ...payload, writingInputAvailable: Boolean(matches),
+        ...(matches ? { writingInput: redactCandidateValue(request.input, data) } : {}) } }
     }
     case 'agent.getDraftReviewReport': {
       const kind = AGENT_DRAFT_REPORT_KINDS.find(item => item === args.kind)

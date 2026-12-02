@@ -1,10 +1,28 @@
-import type { ChapterGenerationStep, ChapterPlan } from './types'
+import type { ChapterGenerationJob, ChapterGenerationStep, ChapterPlan, ChapterTask } from './types'
+
+export interface ChapterWritingInput {
+  mode: 'extend' | 'compose'
+  parts: ({ text: string } | { ref: string })[]
+  voice?: string
+}
+
+export interface JobWritingRequest {
+  input: ChapterWritingInput | null
+  handoff?: { id: string; inputHash: string; requestHash: string }
+}
+
+export function canSetInitialWritingInput(job: ChapterGenerationJob, steps: ChapterGenerationStep[]): boolean {
+  const draft = steps.find(s => s.jobId === job.id && s.type === 'generate_chapter_draft')
+  return (job.status === 'idle' || job.status === 'paused') && !job.proseMode && !job.writingRequest &&
+    draft?.status === 'pending' && !draft.output
+}
 
 export interface ChapterProseHandoff {
   kind: 'awaiting_prose_draft'
   handoffId: string
   inputHash: string
   plan: ChapterPlan
+  task?: ChapterTask
   messages: readonly { role: string; content: string }[]
   includedHardCanonItemIds: string[]
 }

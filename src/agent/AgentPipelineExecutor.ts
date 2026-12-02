@@ -39,7 +39,8 @@ import { StorageRevisionConflictError } from '../storage/StorageService'
 import { claimAgentJobExecution } from './agentJobExecution'
 import { resolveAgentModelChannel } from './agentModelChannels'
 import { latestAgentDraft } from './agentDraftActions'
-import { readChapterProseHandoff, type AgentDraftSubmission } from '../shared/chapterProseHandoff'
+import { bindWritingRequest, type DispatchWritingRequest } from './agentWritingRequest'
+import { canSetInitialWritingInput, readChapterProseHandoff, type AgentDraftSubmission, type ChapterWritingInput } from '../shared/chapterProseHandoff'
 
 export { resolveAgentPipelineResumeStep } from './agentPipelineResume'
 
@@ -60,6 +61,8 @@ export interface ExecuteAgentChapterPipelineInput {
   expectedFailedStep?: string
   stopAfterStep?: 'build_prompt'
   agentDraftSubmission?: AgentDraftSubmission
+  dispatchWriting?: DispatchWritingRequest
+  initialWritingInput?: ChapterWritingInput
 }
 
 export interface AgentPipelineExecutorDependencies {
@@ -352,6 +355,24 @@ async function executeClaimedAgentChapterPipeline(
 ): Promise<ExecuteAgentChapterPipelineResult> {
   const runtime = await reopenPipelineRuntime(input.runtime)
   const { run, job } = checkPipelineRunTarget(runtime.data, input.agentRunId, input.jobId)
+  let executionJob = job
+  if (input.dispatchWriting) {
+    const writingRequest = bindWritingRequest(runtime.data, job, input.dispatchWriting)
+    if (writingRequest === 'replay') {
+      Object.assign(input.runtime, runtime)
+      return { appData: runtime.data, agentRun: run, job,
+        draftIds: runtime.data.generatedChapterDrafts.filter(d => d.jobId === job.id).map(d => d.id),
+        completedStepCount: 0, failedStep: null, startedFromStep: 'generate_chapter_draft' }
+    }
+    executionJob = { ...job, proseMode: undefined, writingRequest }
+  } else if (input.initialWritingInput) {
+    if (input.stopAfterStep || !canSetInitialWritingInput(job, runtime.data.chapterGenerationSteps)) {
+      throw new Error('只可在尚未启动的任务上指定正文输入。重试原步骤无需重传；交接单请使用 generateChapterDraftFromHandoff。')
+    }
+    executionJob = { ...job, writingRequest: { input: input.initialWritingInput } }
+  }
+  if (executionJob !== job) runtime.data = { ...runtime.data,
+    chapterGenerationJobs: runtime.data.chapterGenerationJobs.map(j => j.id === job.id ? executionJob : j) }
   let submissionHash: string | undefined
   if (input.agentDraftSubmission) {
     const { handoffId, title, body, actorTag } = input.agentDraftSubmission
@@ -380,7 +401,7 @@ async function executeClaimedAgentChapterPipeline(
   }
   const executionId = isMultiChapterRun(run) ? BATCH_EXECUTION_PREFIX + randomUUID() : undefined
   try {
-    const result = await executeLoadedPipeline(input, dependencies, runtime, run, job, executionId, submissionHash)
+    const result = await executeLoadedPipeline(input, dependencies, runtime, run, executionJob, executionId, submissionHash)
     Object.assign(input.runtime, runtime)
     return result
   } catch (error) {
@@ -441,7 +462,7 @@ async function executeLoadedPipeline(
   if (input.stopAfterStep) {
     if (AGENT_PIPELINE_STEP_ORDER.indexOf(fromStep) > AGENT_PIPELINE_STEP_ORDER.indexOf('generate_chapter_draft') ||
       latestAgentDraft(data, initialJob.projectId, initialJob.id)) throw new Error('已有草稿，不能重新切换主笔。')
-    latestWorking.chapterGenerationJobs = latestWorking.chapterGenerationJobs.map(j => j.id === initialJob.id ? { ...j, proseMode: 'agent_handoff' } : j)
+    latestWorking.chapterGenerationJobs = latestWorking.chapterGenerationJobs.map(j => j.id === initialJob.id ? { ...j, proseMode: 'agent_handoff', writingRequest: undefined } : j)
   }
   await AgentExecutionControlService.clearCancellation(runtime, initialJob.id)
   let cancellationObserved = false

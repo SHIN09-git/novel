@@ -11,6 +11,7 @@ import { AgentJobAlreadyExecuting } from '../agentJobExecution'
 import { reopenPipelineRuntime } from '../agentPipelineWritebackGuard'
 import { recordAgentDraftDecision } from '../agentDraftActions'
 import { readActorTag } from '../../shared/agentActorTag'
+import { parseWritingInput } from '../../services/ai/chapterWritingRequest'
 import { AgentExecutionControlService } from '../AgentExecutionControlService'
 import { applyAgentChapterAcceptance, previewAgentChapterAcceptance } from './agentChapterAcceptanceTools'
 import { applyChapterSettlement, previewChapterSettlement } from './agentChapterSettlement'
@@ -39,6 +40,18 @@ import {
   temperatureArg
 } from './agentToolArguments'
 import type { AgentToolHandlerResult } from './agentToolTypes'
+
+async function alreadyRunning(error: unknown, runtime: AgentRuntimeData, agentRunId: string, jobId: string, withWorkItem: boolean) {
+  if (!(error instanceof AgentJobAlreadyExecuting)) throw error
+  const fresh = await reopenPipelineRuntime(runtime)
+  const run = fresh.data.agentRuns.find(item => item.id === agentRunId && item.createdJobIds.includes(jobId))
+  const job = run && fresh.data.chapterGenerationJobs.find(item => item.id === jobId && item.projectId === run.projectId)
+  if (!job) throw new Error('该任务不属于指定的 Agent 批次。')
+  Object.assign(runtime, fresh)
+  return { handled: true, payload: { alreadyRunning: true,
+    progress: await AgentExecutionControlService.getProgress(fresh.data, fresh, job.id),
+    ...(withWorkItem ? { workItem: await readAgentChapterWorkItem(fresh, { projectId: job.projectId, agentRunId }) } : {}) } }
+}
 
 export async function handleAgentWriteTool(
   name: string,
@@ -107,11 +120,14 @@ export async function handleAgentWriteTool(
     }
     case 'agent.runChapterPipeline': {
       const withWorkItem = wantsChapterWorkItem(args)
+      const input = parseWritingInput(args.writingInput)
+      if (input && args.stopAfterStep) throw new Error('先停在交接单时，请在预览或发送时提供 writingInput；直接生成则省略 stopAfterStep。')
       const projectId = findProjectId(data, args)
       const project = data.projects.find((item) => item.id === projectId)
       const targetChapterOrder = requiredPositiveInteger(args, 'chapterOrder')
       const prepared = AgentRunService.prepareSingleChapterRun({
         proseMode: args.stopAfterStep === 'build_prompt' ? 'agent_handoff' : undefined,
+        writingRequest: input ? { input } : undefined,
         appData: data,
         projectId,
         targetChapterOrder,
@@ -153,6 +169,17 @@ export async function handleAgentWriteTool(
         }
       }
     }
+    case 'agent.generateChapterDraftFromHandoff': {
+      const agentRunId = requiredString(args, 'agentRunId'), jobId = requiredString(args, 'jobId')
+      const dispatchWriting = { input: parseWritingInput(args.writingInput), handoffId: requiredString(args, 'handoffId'),
+        expectedRequestHash: args.expectedRequestHash === undefined ? undefined : requiredString(args, 'expectedRequestHash') }
+      let result: Awaited<ReturnType<typeof executeAgentChapterPipeline>>
+      try { result = await executeAgentChapterPipeline({ runtime, agentRunId, jobId, dispatchWriting }) }
+      catch (error) { return alreadyRunning(error, runtime, agentRunId, jobId, true) }
+      const draft = result.appData.generatedChapterDrafts.find(d => d.jobId === jobId && d.writingRequestReceipt?.handoffId === dispatchWriting.handoffId)
+      return { handled: true, payload: { jobId, draftId: draft?.id ?? null,
+        workItem: await readAgentChapterWorkItem(runtime, { projectId: result.job.projectId, agentRunId }) } }
+    }
     case 'agent.submitChapterDraft': {
       const agentRunId = requiredString(args, 'agentRunId')
       const body = args.body
@@ -174,6 +201,7 @@ export async function handleAgentWriteTool(
           runtime,
           agentRunId,
           jobId,
+          initialWritingInput: parseWritingInput(args.writingInput) ?? undefined,
           refreshModelConfigFromSettings: args.refreshModelConfigFromSettings === true,
           registryServiceId: args.registryServiceId === undefined ? undefined : requiredString(args, 'registryServiceId'),
           expectedFailedStep: args.expectedFailedStep === undefined ? undefined : requiredString(args, 'expectedFailedStep'),
@@ -184,16 +212,7 @@ export async function handleAgentWriteTool(
           budgetMaxTokens: typeof args.budgetMaxTokens === 'number' ? args.budgetMaxTokens : undefined
         })
       } catch (error) {
-        if (!(error instanceof AgentJobAlreadyExecuting)) throw error
-        const fresh = await reopenPipelineRuntime(runtime)
-        const run = fresh.data.agentRuns.find(item => item.id === agentRunId && item.createdJobIds.includes(jobId))
-        const job = run && fresh.data.chapterGenerationJobs.find(item => item.id === jobId && item.projectId === run.projectId)
-        if (!job) throw new Error('该任务不属于指定的 Agent 批次。')
-        Object.assign(runtime, fresh)
-        return { handled: true, payload: { alreadyRunning: true,
-          progress: await AgentExecutionControlService.getProgress(fresh.data, fresh, job.id),
-          ...(withWorkItem ? { workItem: await readAgentChapterWorkItem(fresh, { projectId: job.projectId, agentRunId }) } : {})
-        } }
+        return alreadyRunning(error, runtime, agentRunId, jobId, withWorkItem)
       }
       if (withWorkItem) return { handled: true, payload: { workItem: await readAgentChapterWorkItem(runtime, {
         projectId: executed.job.projectId, agentRunId

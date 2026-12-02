@@ -112,7 +112,7 @@ export function buildAuthoritativeOpeningDraftPrompt(
 }
 
 type PlanPromptOptions = { mode: PipelineMode; targetChapterOrder: number; estimatedWordCount: string; readerEmotionTarget: string; chapterTask: ChapterTask }
-type DraftPromptOptions = { mode: PipelineMode; targetChapterOrder: number; estimatedWordCount: string; readerEmotionTarget: string; chapterTask: ChapterTask; authoritativeChapterTask?: boolean; retryReason?: string; previousDraft?: ChapterDraftResult; retryIssueTypes?: string[] }
+export type DraftPromptOptions = PlanPromptOptions & { authoritativeChapterTask?: boolean; retryReason?: string; previousDraft?: ChapterDraftResult; retryIssueTypes?: string[]; writingMessages?: import('./chapterWritingRequest').WritingMessages }
 
 export function chapterPlanMessages(context: string, options: PlanPromptOptions) {
   const { chapterTask } = options
@@ -298,7 +298,7 @@ export class GenerationPipelineAI {
       ].join('\n')
     }
 
-    const [system, user] = chapterDraftMessages(chapterPlan, context, options)
+    const [system, user] = options.writingMessages ?? chapterDraftMessages(chapterPlan, context, options)
 
     return this.client.requestJson(
       system.content,

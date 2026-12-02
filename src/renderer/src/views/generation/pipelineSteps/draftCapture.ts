@@ -6,6 +6,8 @@ import { getChapterDraftEnvelopeError } from '../../../../../services/ChapterDra
 import { draftContentHash } from '../../../../../services/DraftDiagnosticBindingService'
 import { isTruncatedFinishReason } from '../../../../../services/ai/responseNormalizers/chapter'
 import { TokenEstimator } from '../../../../../services/TokenEstimator'
+import { chapterDraftMessages, type DraftPromptOptions } from '../../../../../services/ai/GenerationPipelineAI'
+import { composeChapterWritingRequest, writingInputFingerprint } from '../../../../../services/ai/chapterWritingRequest'
 import { newId, now } from '../../../utils/format'
 import { appendGenerationRunTraceAiCall, upsertGenerationRunTrace } from '../../../utils/runTrace'
 import type { PipelineStepHandlerContext } from '../pipelineRunnerTypes'
@@ -27,10 +29,11 @@ export function checkpointForDraft(draft: GeneratedChapterDraft, inputHash: stri
   return { kind: 'chapter_draft_checkpoint', inputHash, draftId: draft.id, bodyHash: draftContentHash(draft.body) }
 }
 
-export function draftInputHash(ctx: PipelineStepHandlerContext, chapterTask: ChapterTask): string {
+export function draftInputHash(ctx: PipelineStepHandlerContext, chapterTask: ChapterTask, includeWritingRequest = true): string {
   const { options, state } = ctx
   return draftContentHash(JSON.stringify([state.plan, state.context, chapterTask, options.targetChapterOrder,
-    options.pipelineMode, options.estimatedWordCount, options.readerEmotionTarget]))
+    options.pipelineMode, options.estimatedWordCount, options.readerEmotionTarget,
+    ...(includeWritingRequest && ctx.job.writingRequest ? [ctx.job.writingRequest] : [])]))
 }
 
 export function resumeCapturedDraft(ctx: PipelineStepHandlerContext, inputHash: string): GeneratedChapterDraft | null {
@@ -68,6 +71,17 @@ export async function captureReviewableDraft(
   const request = { mode: options.pipelineMode, targetChapterOrder: options.targetChapterOrder,
     estimatedWordCount: options.estimatedWordCount, readerEmotionTarget: options.readerEmotionTarget,
     chapterTask, authoritativeChapterTask: Boolean(job.chapterTaskSnapshot) }
+  const writing = job.writingRequest
+  const render = (opts: DraftPromptOptions) => composeChapterWritingRequest({
+    base: chapterDraftMessages(plan, state.context, opts), plan, task: chapterTask, context: state.context,
+    contextSource: job.contextSource, order: state.working.generationRunTraces.find(t => t.jobId === job.id)?.promptBlockOrder ?? []
+  }, writing?.input ?? null, opts.retryReason ? { reason: opts.retryReason, previous: opts.previousDraft } : undefined)
+  const initial = writing && render(request)
+  if (writing?.handoff && (writing.handoff.requestHash !== initial?.requestHash ||
+      writing.handoff.inputHash !== draftInputHash(ctx, chapterTask, false)))
+    throw new Error('写作依据已变化，未调用正文模型。请重新准备交接单。')
+  const generate = (opts: DraftPromptOptions, composed = writing ? render(opts) : undefined) =>
+    ai.generateChapterDraft(plan, state.context, composed ? { ...opts, writingMessages: composed.messages } : opts)
   function takeResponse(result: AIResult<ChapterDraftResult>): ChapterDraftResult {
     const truncated = isTruncatedFinishReason(result.finishReason) || isTruncatedFinishReason(result.telemetry?.finishReason ?? undefined)
     const envelopeError = !truncated && result.ok ? getChapterDraftEnvelopeError(result.rawText) : null
@@ -89,10 +103,11 @@ export async function captureReviewableDraft(
   }
   let candidate: ChapterDraftResult
   let usedAI = true
+  let repairRequestHash: string | undefined
   if (repairSource) {
     candidate = { title: repairSource.title, body: repairSource.body }
   } else {
-    const response = await ai.generateChapterDraft(plan, state.context, request)
+    const response = await generate(request, initial)
     candidate = takeResponse(response)
     usedAI = response.usedAI
   }
@@ -111,8 +126,11 @@ export async function captureReviewableDraft(
     const contract = job.chapterTaskSnapshot && ChapterTaskContractService.evaluate({ ...candidate, chapterTask })
     const previousDraft = contract && !validateGeneratedChapterDraft(candidate.body, options.estimatedWordCount, true) &&
       ChapterTaskContractService.isLocallyRepairable(contract) ? candidate : undefined
-    const retry = await ai.generateChapterDraft(plan, state.context, { ...request, previousDraft, retryReason: error,
-      retryIssueTypes: contract?.issues.map((issue) => issue.type) ?? [] })
+    const retryOptions = { ...request, previousDraft, retryReason: error,
+      retryIssueTypes: contract?.issues.map((issue) => issue.type) ?? [] }
+    const repair = writing ? render(retryOptions) : undefined
+    repairRequestHash = repair?.requestHash
+    const retry = await generate(retryOptions, repair)
     const later = takeResponse(retry)
     const laterReadable = !validateGeneratedChapterDraft(later.body, options.estimatedWordCount, false)
     if (!readable || (laterReadable && (!job.chapterTaskSnapshot ||
@@ -123,11 +141,15 @@ export async function captureReviewableDraft(
     error = validate(true)
   }
   if (error) throw new Error(`${error} 请检查任务约束后重试。`)
-  return persistCapturedDraft(ctx, candidate, plan, inputHash)
+  return persistCapturedDraft(ctx, candidate, plan, inputHash, initial ? { writingRequestReceipt: {
+    mode: initial.mode, requestHash: initial.requestHash, inputTokenEstimate: initial.inputTokenEstimate,
+    recipeHash: writingInputFingerprint(writing.input),
+    ...(repairRequestHash ? { repairRequestHash } : {}), ...(writing?.handoff ? { handoffId: writing.handoff.id } : {})
+  } } : undefined)
 }
 
 export async function persistCapturedDraft(ctx: PipelineStepHandlerContext, candidate: ChapterDraftResult,
-  plan: ChapterPlan, inputHash: string, source?: Pick<GeneratedChapterDraft, 'actorTag' | 'handoffReceipt'>): Promise<GeneratedChapterDraft> {
+  plan: ChapterPlan, inputHash: string, source?: Pick<GeneratedChapterDraft, 'actorTag' | 'handoffReceipt' | 'writingRequestReceipt'>): Promise<GeneratedChapterDraft> {
   const { state, job, step, env } = ctx
   const at = now()
   const draft: GeneratedChapterDraft = { id: newId(), projectId: job.projectId, chapterId: null, jobId: job.id,

@@ -12,6 +12,8 @@ npm.cmd run agent:setup:codex
 
 ## 标准流程
 
+让工作台模型写正文时，你可以保留默认模板、用 `writingInput.mode = "extend"` 补充指令，或用 `compose` 自行编排本章资料。不确定该发哪些内容，先在工作单选择 `prepareWritingPreview`；到了交接点可免费预览和按块读取，也可自己交稿。这些选择不替代逐章审稿和正式采纳。参数和示例见[正文模型输入](./docs/AGENT_TOOL_API.md#自编正文模型输入源码版)。
+
 在本机调用模型 API 前读取用户目录的 `.config/ai/api-registry.json`。按服务条目的 Base URL 和 `keyEnv` 取用凭据，密钥值仅由发请求的进程读取。主密钥缺失或收到 401 时，可以使用同一条目的 `backupKeyEnv`。桌面版和 MCP 写作流程会按每个工作环节的实际地址选择密钥。
 
 1. 用 `agent.listProjects` 定位项目，再用 `agent.getProjectDigest` 和 `agent.getNextChapterTarget` 读取当前权威状态。

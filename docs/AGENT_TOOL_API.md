@@ -13,6 +13,41 @@ Novel Director 现在提供一个面向 Codex/Agent 的结构化工具入口。�
 - **模型额度用尽，保留原稿续跑**：从当前工作单取 `retryWithChannel`。调用 `agent.listAvailableChannels({})`，选一个登记的服务 ID 或 `codex_cli`，填进 `retryWithChannel` 的 `registryServiceId` 再执行。例：`agent.retryChapterPipeline({ agentRunId, jobId, expectedFailedStep: "generate_chapter_review", registryServiceId: "codex_cli", responseMode: "work_item" })`。这里切换的是提取角色（`extraction`）；一致性审稿和质量门禁对应 `reviewer`。同一任务后续使用该角色的步骤沿用新通道，其他角色、其他章和桌面全局设置不变。工作单的失败步骤已经改变时，先重新读取工作单。
 - **通道目录不是在线探测**：目录不读取书库，不返回密钥，也不验证服务余额或 Codex 登录。只有清单中可直接使用的聊天协议和默认模型才作为 HTTP 选项；选择 HTTP 通道但没有配置对应密钥时，不会重置失败步骤。`codex_cli` 需要本机已经安装并登录。如果已在桌面调整好角色，可继续用原来的 `retryWithSavedRole`（`refreshModelConfigFromSettings: true`）；它不能和按 ID 切换同时使用。普通重试不改变配置。
 
+### 自编正文模型输入（源码版）
+
+Agent 可以当导演，让工作台配置的主笔模型写正文。只想加一句指令时不用暂停；想检查材料、调整顺序时再取交接单。未提供 `writingInput` 的任务继续使用原模板。
+
+| 想做什么 | 怎么做 |
+| --- | --- |
+| 补充一句现场调度 | 启动 `agent.runChapterPipeline` 或执行尚未开始的批次章节的 `agent.retryChapterPipeline` 时，传 `writingInput: { mode: "extend", parts: [{ text: "用信封的折痕表现犹豫，不直接解释心情。" }] }`。普通重试不用重传。 |
+| 先看模型会收到什么 | 从起始工作单执行 `prepareWritingPreview`（也可在执行时传 `stopAfterStep: "build_prompt", responseMode: "work_item"`）。规划仍按原配置执行，可能产生费用。到达交接点后，`previewModelInput` 是免费只读操作，可反复预览。 |
+| 只看一项资料 | 预览默认只返回可用引用、标题、哪些必须保留、是否已选，以及默认和当前输入的 token 估算。传 `readRefs: ["task"]` 或目录返回的 `block:…` 可取相应原文；传 `detail: "full"` 才返回完整写作消息，敏感信息脱敏。 |
+| 按自己的方式组稿 | 用 `compose` 按顺序排列自写文字和引用；只引用本章目录里已有的 ID。没有引用的普通回顾不会自动塞回；任务、已选硬设定、上章衔接、角色硬状态、伏笔操作和揭示边界仍须遵守。手选快照保持完整；只凭任务写的首章不会捞回旧资料。 |
+| 发给模型或自行交稿 | 使用预览的 `nextAction.arguments`，原样加上同一份 `writingInput`，执行 `agent.generateChapterDraftFromHandoff`。也可直接走工作单的 `writeWithModel`，或选择下节的 `submitChapterDraft` 自行交稿。三条路线都不等于正式采纳。 |
+
+例如，已经取得交接单后，调用 `agent.previewChapterWritingRequest`：
+
+```json
+{
+  "jobId": "<当前工作单的 jobId>",
+  "writingInput": {
+    "mode": "compose",
+    "voice": "用近距离第三人称，只写主角此刻听得到和看得到的事。",
+    "parts": [
+      { "text": "开头先给门外的脚步声，不重复介绍房间。" },
+      { "ref": "plan" },
+      { "text": "在她决定不开门时收束，不另加来客。" }
+    ]
+  }
+}
+```
+
+预览给出的 `expectedRequestHash` 标识这一版写作消息，不是账单或权限。交接单和输入不变时，重复发送不会再付一次正文费用；如果任务仍在执行，先读工作单。如果模型失败，用工作单的重试入口继续，原输入仍在。已改任务或想换配方时不要拿旧指纹重发。草稿回执记录首次请求指纹、输入估算和可能的补写指纹，不重复存一份完整 Prompt。
+
+交给另一位 Agent 时，可从草稿工作单执行 `readWritingInput` 取回实际绑定的配方，不必读完整正文。换章复用前，检查指令是否仍适用，并从新章的预览目录核对引用；不可把旧章事实照搬到新章。
+
+创作输入只交给主笔。独立审稿仍读取正式任务、已选上下文和实际草稿，正式采纳仍校验当前稿和授权。章节输入不修改全局模型、门禁阈值、HardCanon 或下一章。复现：`node scripts/validate-agent-director-journey.mjs --writing-input --sqlite`，使用虚构五章和本地模拟模型。
+
 ### Agent 接手主笔（Preview.23 起，可选）
 
 1. 在 `agent.runChapterPipeline` 传 `stopAfterStep: "build_prompt"` 和 `responseMode: "work_item"`。已有批次的当前章尚无草稿时，也可以在 `agent.retryChapterPipeline` 传这两个参数。这里的暂停点是**正式计划生成、上下文按计划重建之后**。不传时仍由工作台模型写正文。

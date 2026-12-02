@@ -131,6 +131,8 @@ export interface ChapterDraftResult {
 }
 
 export interface ChapterGenerationJob {
+  /** Per-job creative input only. Reviews still use their independent, authoritative context. */
+  writingRequest?: import('../chapterProseHandoff').JobWritingRequest
   /** Absent on ordinary model-written jobs. The draft step waits for an explicit submission. */
   proseMode?: 'agent_handoff'
   id: ID
@@ -175,6 +177,7 @@ export interface ChapterGenerationStep {
 }
 
 export interface GeneratedChapterDraft {
+  writingRequestReceipt?: { mode: 'default' | 'extend' | 'compose'; requestHash: string; inputTokenEstimate: number; recipeHash?: string; repairRequestHash?: string; handoffId?: ID }
   proseSource?: 'agent_handoff'
   actorTag?: string
   handoffReceipt?: { handoffId: ID; submissionHash: string }

@@ -43,6 +43,7 @@ export function getDraftText(
     chapterId: draft.chapterId,
     jobId: draft.jobId,
     ...(draft.proseSource ? { proseSource: draft.proseSource } : {}),
+    ...(draft.writingRequestReceipt ? { writingRequest: draft.writingRequestReceipt } : {}),
     status: draft.status,
     tokenEstimate: draft.tokenEstimate,
     updatedAt: draft.updatedAt
@@ -82,6 +83,7 @@ export function getGenerationPrompt(
       jobId: job.id,
       contextStepId: contextStep?.id ?? null,
       contextStepType: contextStep?.type ?? null,
+      ...(job.writingRequest ? { promptKind: 'selected_chapter_context', proseInputMode: job.writingRequest.input?.mode ?? 'default' } : {}),
       contextSource: job.contextSource,
       promptSnapshotId: resolvedPrompt.snapshotId,
       promptAvailable: Boolean(prompt)

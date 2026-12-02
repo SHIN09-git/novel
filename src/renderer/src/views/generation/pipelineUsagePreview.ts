@@ -1,5 +1,6 @@
-import type { AppData, ChapterGenerationJob, ChapterGenerationStep, PipelineAIRole, Project } from '../../../../shared/types'
+import type { AppData, ChapterGenerationJob, ChapterGenerationStep, ChapterPlan, PipelineAIRole, Project } from '../../../../shared/types'
 import { chapterDraftMessages, chapterPlanMessages } from '../../../../services/ai/GenerationPipelineAI'
+import { composeChapterWritingRequest } from '../../../../services/ai/chapterWritingRequest'
 import { buildAuthoritativeOpeningPlan, guardOpeningChapterPlanForDraft } from '../../../../services/OpeningChapterPlanGuardService'
 import { enforceOpeningChapterSnapshotPolicy } from '../../../../services/OpeningChapterSnapshotPolicy'
 import { resolvePipelineRoleSettings } from '../../../../services/PipelineRunContextService'
@@ -38,6 +39,12 @@ export function pipelineUsagePreview(data: AppData, project: Project, storedJob:
     StoryDirectionService.getActiveGuideForChapter(data.storyDirectionGuides, project.id, options.targetChapterOrder)
   const chapterTask = pipelineChapterTask(project, options, guide, job.chapterTaskSnapshot)
   const promptOptions = { ...options, mode: options.pipelineMode, chapterTask, authoritativeChapterTask: Boolean(job.chapterTaskSnapshot) }
+  const draftMessages = (plan: ChapterPlan, context: string) => {
+    const base = chapterDraftMessages(plan, context, promptOptions)
+    if (!job.writingRequest) return base
+    return composeChapterWritingRequest({ base, plan, task: chapterTask, context, contextSource: job.contextSource,
+      order: data.generationRunTraces.find(t => t.jobId === job.id)?.promptBlockOrder ?? [] }, job.writingRequest.input).messages
+  }
   const compactOpening = options.targetChapterOrder === 1 && Boolean(job.chapterTaskSnapshot)
   const drafting = compactOpening || start > PIPELINE_STEP_ORDER.indexOf('generate_chapter_plan')
   const role: PipelineAIRole = drafting ? 'prose' : 'planner'
@@ -47,7 +54,7 @@ export function pipelineUsagePreview(data: AppData, project: Project, storedJob:
   const recovering = Boolean(draftStep?.output.trim() && draftStep.status !== 'completed')
   if (drafting && compactOpening && !recovering) {
     // This branch writes the plan locally; the outbound draft uses only the authoritative task.
-    messages = chapterDraftMessages(buildAuthoritativeOpeningPlan(chapterTask), '', promptOptions)
+    messages = draftMessages(buildAuthoritativeOpeningPlan(chapterTask), '')
   } else {
     const state: PipelineRunnerState = { working: data, context: '', plan: null, draftResult: null,
       noveltyAuditResult: null, planGapAnalysis: null, contextNeedPlanFromPlan: null, rebuiltContextFromPlan: false,
@@ -70,7 +77,7 @@ export function pipelineUsagePreview(data: AppData, project: Project, storedJob:
     } else if (from === 'generate_chapter_draft' && state.plan && state.context.trim() && !recovering) {
       const plan = guardOpeningChapterPlanForDraft({ generatedPlan: state.plan, targetChapterOrder: options.targetChapterOrder,
         chapterTaskSnapshot: job.chapterTaskSnapshot })
-      messages = chapterDraftMessages(plan, state.context, promptOptions)
+      messages = draftMessages(plan, state.context)
     }
   }
   const label = drafting ? '正文生成' : '章节规划'

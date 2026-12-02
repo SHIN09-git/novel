@@ -2,7 +2,7 @@ import type { AgentRun, AppData, ChapterGenerationJob, GeneratedChapterDraft } f
 import type { AgentGrantAction } from '../../shared/types/agentAuthorization'
 import { redactSensitiveText } from '../../shared/errorUtils'
 import { hasCurrentChapterFragment } from '../../shared/chapterStepFragment'
-import { readChapterProseHandoff } from '../../shared/chapterProseHandoff'
+import { canSetInitialWritingInput, readChapterProseHandoff } from '../../shared/chapterProseHandoff'
 import { AgentAuthorizationService } from '../../main/services/AgentAuthorizationService'
 import { AuthorDecisionPolicyService } from '../../services/AuthorDecisionPolicyService'
 import { createBookWritebackIndex } from '../../services/BookWritebackService'
@@ -104,6 +104,8 @@ async function draftReview(
     draft: {
       id: draft.id, draftContentHash, updatedAt: draft.updatedAt,
       ...(draft.actorTag ? { actorTag: summaryText(data, draft.actorTag) } : {}),
+      ...(draft.writingRequestReceipt ? { writingRequest: draft.writingRequestReceipt,
+        readWritingInput: action('agent.getDraftText', { draftId: draft.id, expectedDraftContentHash: draftContentHash, includeWritingInput: true }) } : {}),
       title: summaryText(data, draft.title, 120), wordCount: visibleCharacterCount(draft.body),
       read: action('agent.getDraftText', { draftId: draft.id, expectedDraftContentHash: draftContentHash, detail: 'full' })
     },
@@ -220,9 +222,11 @@ export async function readAgentChapterWorkItem(runtime: AgentRuntimeData, args: 
       nextAction: failure?.revisionVersionId ? action('agent.getRevisionVersion', { projectId, versionId: failure.revisionVersionId })
         : action('agent.getBookProgress', { projectId, fromChapter: chapterOrder, toChapter: chapterOrder }) }
   }
-  if (job.proseMode === 'agent_handoff' && resumeFrom === 'generate_chapter_draft' &&
-      readChapterProseHandoff(steps.find(s => s.type === resumeFrom))) {
+  const handoff = job.proseMode === 'agent_handoff' && resumeFrom === 'generate_chapter_draft' && readChapterProseHandoff(steps.find(s => s.type === resumeFrom))
+  if (handoff) {
     return { ...jobWork, state: 'awaiting_prose_draft' as const, ...(job.errorMessage ? { problem: summaryText(data, job.errorMessage, 300) } : {}),
+      previewModelInput: action('agent.previewChapterWritingRequest', { jobId: job.id }),
+      writeWithModel: action('agent.generateChapterDraftFromHandoff', { agentRunId: run.id, jobId: job.id, handoffId: handoff.handoffId }),
       nextAction: action('agent.getChapterDraftHandoff', { jobId: job.id }) }
   }
   const decision = !fragment && draft ? currentAgentDraftDecision(run, draft) : null
@@ -248,6 +252,9 @@ export async function readAgentChapterWorkItem(runtime: AgentRuntimeData, args: 
   }
   if (resumeFrom) return { ...jobWork, state: 'resume_pipeline' as const,
     ...retryOption,
+    ...(canSetInitialWritingInput(job, steps) && !draft ? {
+      prepareWritingPreview: action(resume.tool, { ...resume.arguments, stopAfterStep: 'build_prompt' })
+    } : {}),
     ...(fragment ? { fragment: readDiagnostics } : {}),
     ...(job.errorMessage ? { problem: summaryText(data, job.errorMessage, 300) } : {}),
     ...(!fragment && !steps.some(step => step.status === 'completed') ? { editTask, task: planningTask() } : {}), nextAction: resume }

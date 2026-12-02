@@ -22,8 +22,9 @@ const priorityFixes = process.argv.includes('--priority-fixes')
 const libraryManagement = process.argv.includes('--library-management')
 const bookCreative = libraryManagement || process.argv.includes('--book-creative')
 const nativeProse = process.argv.includes('--agent-prose')
+const customWriting = process.argv.includes('--writing-input')
 const settlement = process.argv.includes('--chapter-settlement')
-const useWorkItems = priorityFixes || bookCreative || nativeProse || settlement || process.argv.includes('--work-items')
+const useWorkItems = priorityFixes || bookCreative || nativeProse || customWriting || settlement || process.argv.includes('--work-items')
 const useSqlite = process.argv.includes('--sqlite')
 const packaged = process.argv.includes('--packaged')
 if (packaged) assert(useSqlite && bookCreative && !priorityFixes, '--packaged requires --sqlite and an authorization workflow')
@@ -51,6 +52,7 @@ let projectId = 'director-journey-project'
 const humanUpdateMarker = 'HUMAN_APPDATA_UPDATE_AFTER_CHAPTER_2'
 const mockRequests = []
 let pauseDraftChapter = 3
+let holdNextCustomProse
 
 function chapterFromPrompt(prompt) {
   const taskMarker = /DIRECTOR_CHAPTER_(\d+)_TASK/.exec(prompt)
@@ -204,7 +206,8 @@ function qualityFixture() {
 function mockPayload(prompt) {
   const chapterOrder = chapterFromPrompt(prompt)
   if (prompt.includes('You are planning the target chapter')) return planFixture(chapterOrder)
-  if (prompt.includes('You are drafting a novel chapter') || prompt.includes('请根据下方唯一的 ChapterTask 写出完整的小说第一章')) {
+  if (prompt.includes('You are drafting a novel chapter') || prompt.includes('请根据下方唯一的 ChapterTask 写出完整的小说第一章') ||
+      prompt.includes('FIXTURE_CUSTOM_PROSE_VOICE')) {
     return { title: `Mock Chapter ${chapterOrder}`, body: proseFixture(chapterOrder, pauseDraftChapter === chapterOrder) }
   }
   if (prompt.includes('请一次完成章节生成后的结构化分析')) return reviewForPrompt(chapterOrder, prompt)
@@ -243,7 +246,14 @@ if (!packaged) globalThis.fetch = async (url, options = {}) => {
   }
   assert.equal(target, 'http://127.0.0.1:9/v1/chat/completions', 'The fixture may call only its loopback mock endpoint.')
   assert.equal(options.method, 'POST')
-  return scriptedResponse(JSON.parse(String(options.body ?? '{}')))
+  const request = JSON.parse(String(options.body ?? '{}'))
+  if (holdNextCustomProse && request.messages?.some(m => m.content.includes('FIXTURE_CUSTOM_PROSE_VOICE'))) {
+    const hold = holdNextCustomProse
+    holdNextCustomProse = undefined
+    hold.started.resolve()
+    await hold.release.promise
+  }
+  return scriptedResponse(request)
 }
 process.env.NOVEL_DIRECTOR_API_KEY = ''
 
@@ -433,6 +443,7 @@ try {
     assert.equal(workItem.chapterOrder, 1)
     assert.deepEqual(Object.keys(workItem.task).sort(), ['goal', 'read'])
     assert.equal(workItem.nextAction.tool, 'agent.retryChapterPipeline')
+    if (customWriting) assert.equal(workItem.prepareWritingPreview.arguments.stopAfterStep, 'build_prompt')
     assert.equal((await snapshot()).data.chapterGenerationJobs.length, 1)
     assert.equal(queued.data.agentRun, undefined)
   } else {
@@ -455,6 +466,7 @@ try {
   const chapterEvidence = []
   let reconnectProbe = null
   let reReviewCalls = 0
+  let dispatchedFourth
   let relatedCandidateId
   for (let chapterOrder = 1; chapterOrder <= 5; chapterOrder++) {
     const beforeTask = await snapshot()
@@ -528,7 +540,54 @@ try {
     const execute = (args = taskApplied.data.nextExecution.arguments) =>
       call('retryChapterPipeline', { ...args, ...workItemMode })
     let pipeline
-    if (nativeProse && chapterOrder === 4) {
+    if (customWriting && chapterOrder === 3) {
+      pipeline = await execute({ ...taskApplied.data.nextExecution.arguments,
+        writingInput: { mode: 'extend', parts: [{ text: 'FIXTURE_EXTEND：不写全知视角。' }] } })
+    } else if (customWriting && chapterOrder === 4) {
+      const item = (await execute({ ...taskApplied.data.nextExecution.arguments, stopAfterStep: 'build_prompt' })).data.workItem
+      const { revision } = await snapshot()
+      const callsBefore = mockRequests.length
+      const compact = (await call('previewChapterWritingRequest', item.previewModelInput.arguments)).data
+      assert.equal(compact.messages, undefined)
+      assert(compact.references.some(r => r.ref === 'plan'))
+      const writingInput = { mode: 'compose', voice: 'FIXTURE_CUSTOM_PROSE_VOICE', parts: [
+        { text: '从屋内听见的第一声开始，不交代观察者的心理。' }, { ref: 'plan' }] }
+      const preview = (await call('previewChapterWritingRequest', { ...item.previewModelInput.arguments,
+        writingInput, detail: 'full', readRefs: ['task'] })).data
+      assert.deepEqual(preview.materials.map(r => r.ref), ['task'])
+      assert.equal(preview.mode, 'compose')
+      assert(preview.inputTokenEstimate > 0 && preview.defaultTokenEstimate > 0)
+      assert(preview.references.some(r => r.ref.startsWith('block:') && r.pinned && r.included), 'Expected individually selectable blocks.')
+      assert(preview.messages[1].content.includes('DIRECTOR_CHAPTER_4_TASK'))
+      const args = { ...preview.nextAction.arguments, writingInput }
+      await assert.rejects(call('generateChapterDraftFromHandoff', { ...args, expectedRequestHash: 'obsolete-hash' }), /未调用模型|已改变/)
+      assert.equal(mockRequests.length, callsBefore)
+      assert.equal((await snapshot()).revision, revision)
+      const hold = { started: Promise.withResolvers(), release: Promise.withResolvers() }
+      holdNextCustomProse = hold
+      const dispatch = call('generateChapterDraftFromHandoff', args)
+      try {
+        await Promise.race([hold.started.promise, dispatch.then(() => { throw new Error('Expected the local prose request.') })])
+        const busy = (await call('generateChapterDraftFromHandoff', args)).data
+        assert.equal(busy.alreadyRunning, true)
+        assert.equal(busy.workItem.state, 'running')
+      } finally { hold.release.resolve(); pipeline = await dispatch }
+      const written = pipeline.data.workItem
+      assert.equal(written.state, 'review_draft', JSON.stringify(written.job))
+      dispatchedFourth = { args, draftId: written.draft.id }
+      assert.equal(written.draft.writingRequest.requestHash, preview.requestHash)
+      const marked = mockRequests.filter(req => req.prompt.includes('FIXTURE_CUSTOM_PROSE_VOICE'))
+      assert.deepEqual(marked.map(r => r.prompt), [preview.messages.map(m => m.content).join('\n')], 'Only the prose model receives the previewed input.')
+      const after = await snapshot()
+      const callCount = mockRequests.length
+      assert.equal(after.data.chapterCommitBundles.length, 3)
+      const replay = (await call('generateChapterDraftFromHandoff', args)).data.workItem
+      assert.equal(replay.draft.id, written.draft.id)
+      await assert.rejects(call('generateChapterDraftFromHandoff', { ...args, writingInput: { ...writingInput, voice: '改了的输入' } }), /不同的写作请求/)
+      assert.equal((await snapshot()).revision, after.revision)
+      assert.equal(mockRequests.length, callCount)
+      console.log('第四章正文输入估算（默认 / 编排）：', preview.defaultTokenEstimate, '/', preview.inputTokenEstimate)
+    } else if (nativeProse && chapterOrder === 4) {
       const paused = await execute({ ...taskApplied.data.nextExecution.arguments, stopAfterStep: 'build_prompt' })
       const item = paused.data.workItem
       assert.equal(item.state, 'awaiting_prose_draft')
@@ -591,6 +650,18 @@ try {
     }
     const draftId = useWorkItems ? reviewItem.draft.id : pipeline.data.draftIds[0]
     const draftRead = await call('getDraftText', useWorkItems ? reviewItem.draft.read.arguments : { draftId, detail: 'full' })
+    if (customWriting && (chapterOrder === 3 || chapterOrder === 4)) {
+      assert.equal(reviewItem.draft.writingRequest.mode, chapterOrder === 3 ? 'extend' : 'compose')
+      assert.equal(draftRead.data.metadata.writingRequest.requestHash, reviewItem.draft.writingRequest.requestHash)
+      assert.equal(draftRead.data.writingInput, undefined)
+      const copied = (await call('getDraftText', reviewItem.draft.readWritingInput.arguments)).data
+      assert.equal(copied.writingInputAvailable, true)
+      assert.equal(copied.writingInput.mode, reviewItem.draft.writingRequest.mode)
+      if (chapterOrder === 3) {
+        const calls = mockRequests.filter(r => r.prompt.includes('FIXTURE_EXTEND'))
+        assert(calls.length >= 2 && calls.every(r => r.prompt.includes('You are drafting a novel chapter')), 'Retry must retain the directives only on prose calls.')
+      }
+    }
     if (nativeProse && chapterOrder === 4) assert.equal(draftRead.data.text, '　　' + proseFixture(4) + '\n')
     if (priorityFixes && chapterOrder === 2) {
       assert.ok(draftRead.data.text.includes(revisedEnding))
@@ -645,6 +716,14 @@ try {
     assert.equal(accepted.data.authorizationGrantId, grant.id)
     const committed = await snapshot()
     assert.equal(committed.data.chapterCommitBundles.length, chapterOrder)
+    if (customWriting && chapterOrder === 4) {
+      const callsBefore = mockRequests.length
+      const late = (await call('generateChapterDraftFromHandoff', dispatchedFourth.args)).data
+      assert.equal(late.draftId, dispatchedFourth.draftId)
+      assert.equal(late.workItem.chapterOrder, 5)
+      assert.equal((await snapshot()).revision, committed.revision)
+      assert.equal(mockRequests.length, callsBefore)
+    }
     if (settlement) {
       assert.equal(committed.data.chapters.find(c => c.id === accepted.data.chapterId).title, `定名：纸条之${chapterOrder}`)
       assert.equal(committed.data.memoryUpdateCandidates.find(c => c.id === summaryCandidate.id).status, 'accepted')
@@ -721,7 +800,7 @@ try {
   }
   const journeyMockCalls = mockRequests.length
   assert.equal(journeyMockCalls - reReviewCalls, recovery ? 21 : nativeProse ? 20 : 21)
-  if (!priorityFixes && !bookCreative) assert.equal(metrics.toolCalls, nativeProse ? 34 : useWorkItems ? 32 : 47)
+  if (!priorityFixes && !bookCreative) assert.equal(metrics.toolCalls, customWriting ? 40 : nativeProse ? 34 : useWorkItems ? 32 : 47)
   const mcpReconnectChecks = useWorkItems && !packaged
     ? await validateChapterWorkItemReconnect({ api, directory, projectId, data: reconnectProbe, agentRunId }) : 0
   assert(!mockRequests.slice(journeyMockCalls).some(request => request.prompt.includes('You are drafting a novel chapter') ||
@@ -751,7 +830,7 @@ try {
   }
   const summary = {
     ok: true,
-    mode: libraryManagement ? 'library_management' : bookCreative ? 'book_creative' : priorityFixes ? 'priority_fixes' : useWorkItems ? 'work_item' : 'legacy',
+    mode: libraryManagement ? 'library_management' : bookCreative ? 'book_creative' : priorityFixes ? 'priority_fixes' : customWriting ? 'agent_writing_input' : useWorkItems ? 'work_item' : 'legacy',
     ...metrics,
     mcpReconnectChecks,
     storage: useSqlite ? 'isolated-sqlite' : 'isolated-json',

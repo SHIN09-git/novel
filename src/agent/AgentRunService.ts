@@ -36,6 +36,7 @@ export const AGENT_PIPELINE_STEP_ORDER: ChapterGenerationStepType[] = [
 ]
 
 export interface PrepareAgentChapterRunInput {
+  writingRequest?: ChapterGenerationJob['writingRequest']
   proseMode?: 'agent_handoff'
   appData: AppData
   projectId: ID
@@ -178,6 +179,7 @@ export class AgentRunService {
     const pipelineRecipe = PipelineRecipeService.resolveRecipe(undefined, pipelineMode)
     const job: ChapterGenerationJob = {
       ...(input.proseMode ? { proseMode: input.proseMode } : {}),
+      ...(input.writingRequest ? { writingRequest: input.writingRequest } : {}),
       id: jobId,
       projectId,
       targetChapterOrder,

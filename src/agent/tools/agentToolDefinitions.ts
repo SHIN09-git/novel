@@ -14,6 +14,13 @@ import { AGENT_LIBRARY_TOOL_DEFINITIONS } from './agentLibraryTools'
 import { timelineSeasons, timelineShifts } from '../../shared/normalizers/timeline'
 import { bookContinuityProperties } from './agentBookContinuityRead'
 
+const writingInputSchema = { type: 'object', additionalProperties: false, required: ['mode', 'parts'],
+  description: 'Creative direction for the prose model only. extend adds to the normal brief; compose orders your own text and saved references. Task, canon, and independent review stay authoritative.',
+  properties: { mode: { type: 'string', enum: ['extend', 'compose'] }, voice: { type: 'string', minLength: 1 },
+    parts: { type: 'array', minItems: 1, items: { oneOf: ['text', 'ref'].map(k => ({
+      type: 'object', additionalProperties: false, required: [k], properties: { [k]: { type: 'string', minLength: 1 } }
+    })) } } } }
+
 const storageProperties = {
   storagePath: { type: 'string', description: 'Optional SQLite or JSON storage path.' },
   userDataPath: { type: 'string', description: 'Optional Electron userData directory.' }
@@ -365,6 +372,7 @@ export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
     description: 'Read draft text with compact defaults. Full prose requires detail=full or includeProse=true.',
     riskLevel: 'read',
     inputSchema: schema(readInputProperties({ draftId: { type: 'string' },
+      includeWritingInput: { type: 'boolean', description: 'Also retrieve the saved creative recipe for reuse, if bound to this draft. Does not require full prose.' },
       expectedDraftContentHash: { type: 'string', description: 'Reject a changed body instead of reading a different draft revision.' } }), ['draftId'])
   },
   {
@@ -452,7 +460,8 @@ export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
       chapterOrder: { type: 'integer', minimum: 1 },
       goal: { type: 'string', description: 'Run-level audit/operations goal; not the prose instruction.' },
       chapterTask: chapterTaskSchema,
-      stopAfterStep: { type: 'string', enum: ['build_prompt'], description: 'Opt in to Agent-written prose. Pause after the formal plan and rebuilt context; retrieve the handoff and submit a draft.' },
+      stopAfterStep: { type: 'string', enum: ['build_prompt'], description: 'Pause after planning to inspect or compose the provider request, or submit your own prose.' },
+      writingInput: writingInputSchema,
       safetyMode: { type: 'string' },
       pipelineMode: { type: 'string', enum: ['conservative', 'standard', 'aggressive'] },
       estimatedWordCount: { type: 'string' },
@@ -468,7 +477,8 @@ export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
     riskLevel: 'write_preview',
     inputSchema: schema({
       agentRunId: { type: 'string' },
-      stopAfterStep: { type: 'string', enum: ['build_prompt'], description: 'For a prepared job without a draft: enable Agent-written prose.' },
+      stopAfterStep: { type: 'string', enum: ['build_prompt'], description: 'Pause to preview the messages, direct the prose model, or submit your own prose.' },
+      writingInput: writingInputSchema,
       jobId: { type: 'string' },
       refreshModelConfigFromSettings: { type: 'boolean', description: 'On a failed model step only: reload that role from the saved desktop settings for this job. Other frozen roles and previous steps stay unchanged.' },
       registryServiceId: { type: 'string', minLength: 1, description: 'Choose one channel from agent.listAvailableChannels for this failed job role only. Requires expectedFailedStep; do not also request a settings refresh.' },
@@ -479,6 +489,20 @@ export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
       budgetMaxTokens: { type: 'integer', minimum: 1000 },
       responseMode: workItemResponseSchema
     }, ['agentRunId', 'jobId'])
+  },
+  {
+    name: 'agent.previewChapterWritingRequest',
+    description: 'Free, read-only preview for a prepared handoff. Returns available reference IDs, estimated input tokens, model and a dispatch fingerprint. detail=full includes the two messages (secrets redacted).',
+    riskLevel: 'read',
+    inputSchema: schema({ jobId: { type: 'string' }, writingInput: writingInputSchema, detail: { type: 'string', enum: ['compact', 'full'] },
+      readRefs: { type: 'array', items: { type: 'string' }, description: 'Return just these reference contents; does not change the model request.' } }, ['jobId'])
+  },
+  {
+    name: 'agent.generateChapterDraftFromHandoff',
+    description: 'Ask the configured prose model to draft with your input on an existing handoff. Omit writingInput for the default. Reusing the same handoff/input returns its work item without another model call. Review and acceptance are separate.',
+    riskLevel: 'write_preview',
+    inputSchema: schema({ jobId: { type: 'string' }, agentRunId: { type: 'string' }, handoffId: { type: 'string' },
+      expectedRequestHash: { type: 'string' }, writingInput: writingInputSchema }, ['jobId', 'agentRunId', 'handoffId'])
   },
   {
     name: 'agent.getChapterDraftHandoff',

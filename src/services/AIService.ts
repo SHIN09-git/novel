@@ -77,7 +77,7 @@ export class AIService {
   generateChapterDraft(
     chapterPlan: ChapterPlan,
     context: string,
-    options: { mode: PipelineMode; targetChapterOrder: number; estimatedWordCount: string; readerEmotionTarget: string; chapterTask: ChapterTask; authoritativeChapterTask?: boolean; retryReason?: string; previousDraft?: ChapterDraftResult; retryIssueTypes?: string[] }
+    options: import('./ai/GenerationPipelineAI').DraftPromptOptions
   ): Promise<AIResult<ChapterDraftResult>> {
     return this.generationPipelineAI.generateChapterDraft(chapterPlan, context, options)
   }

@@ -21,7 +21,7 @@ export async function receiveOrRequestProse(ctx: PipelineStepHandlerContext, pla
     })
   }
   const handoff: ChapterProseHandoff = previous?.inputHash === inputHash ? previous : {
-    kind: 'awaiting_prose_draft', handoffId: newId(), inputHash, plan,
+    kind: 'awaiting_prose_draft', handoffId: newId(), inputHash, plan, task,
     messages: chapterDraftMessages(plan, state.context, {
       mode: options.pipelineMode, targetChapterOrder: options.targetChapterOrder,
       estimatedWordCount: options.estimatedWordCount, readerEmotionTarget: options.readerEmotionTarget,
