@@ -6,6 +6,7 @@ import { appendGenerationRunTraceAiCall, upsertGenerationRunTrace } from '../../
 import type { PipelineStepHandlerContext } from '../pipelineRunnerTypes'
 import { constrainedSnapshotTask, serializeOutput } from '../pipelineUtils'
 import { taskReviewContext } from '../../../../../services/promptFormatters/chapterTaskConstraints'
+import { contextForReview } from '../../../../../services/promptFormatters/reviewContext'
 
 export async function runConsistencyReviewStep(ctx: PipelineStepHandlerContext) {
   const { env, state, job, step } = ctx
@@ -28,7 +29,8 @@ export async function runConsistencyReviewStep(ctx: PipelineStepHandlerContext) 
     return
   }
   const aiService = await env.getAiService('reviewer')
-  const reviewContext = taskReviewContext(state.context, job.chapterTaskSnapshot ?? constrainedSnapshotTask(ctx.snapshot), job.targetChapterOrder === 1)
+  const reviewContext = taskReviewContext(contextForReview(state.context, job.contextSource, job.targetChapterOrder),
+    job.chapterTaskSnapshot ?? constrainedSnapshotTask(ctx.snapshot), job.targetChapterOrder === 1)
   const result = await aiService.generateConsistencyReview(state.draftResult, reviewContext)
   state.working = appendGenerationRunTraceAiCall(
     state.working,

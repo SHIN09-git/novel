@@ -54,7 +54,9 @@ export const AGENT_REVISION_TOOL_DEFINITIONS: AgentToolDefinition[] = [
   {
     name: 'agent.generateRevisionVersion', riskLevel: 'write_preview',
     description: 'Generate a pending revision through AIService using the persisted request, rebuilt project context and the same revision-role settings as UI (frozen source job config for drafts, current global role otherwise). Never saves fallback prose or commits a chapter.',
-    inputSchema: schema({ ...write, ...hashes, requestId: string, expectedRequestHash: string }, [...writeRequired, ...hashRequired, 'requestId', 'expectedRequestHash'])
+    inputSchema: schema({ ...write, ...hashes, requestId: string, expectedRequestHash: string,
+      referenceScope: { type: 'string', enum: ['full_chapter', 'nearby_paragraphs'], description: 'Default full_chapter. nearby_paragraphs is for wording-only polish_style with a unique targetRange; includes its adjacent paragraphs and project references.' }
+    }, [...writeRequired, ...hashRequired, 'requestId', 'expectedRequestHash'])
   },
   {
     name: 'agent.createManualRevisionVersion', riskLevel: 'write_preview',

@@ -18,6 +18,7 @@ import type { ConfirmFn } from '../../components/ConfirmDialog'
 import type { SaveDataHandler } from '../../utils/saveDataState'
 
 export interface RevisionGenerationOverride {
+  nearbyStyleOffset?: number
   type?: RevisionRequestType
   instruction?: string
   targetRange?: string

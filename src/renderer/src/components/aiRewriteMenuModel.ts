@@ -104,6 +104,12 @@ export const AI_REWRITE_ACTIONS: AiRewriteAction[] = [
     instruction: '提升句子节奏、画面感和叙事质感，但不要改变事件、人物意图或设定事实。'
   },
   {
+    id: 'polish-nearby',
+    label: '仅参照邻段润色',
+    type: 'polish_style',
+    instruction: '只润色选区的措辞和句子节奏，参照相邻段落的声音。不增删事实，不改人物意图，不补写背景。'
+  },
+  {
     id: 'improve-dialogue',
     label: '对白更有潜台词',
     type: 'improve_dialogue',

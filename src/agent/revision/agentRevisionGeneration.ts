@@ -22,7 +22,7 @@ export async function generateAgentRevisionVersion(
   data: AppData, args: Record<string, unknown>, runtime: AgentRuntimeData,
   dependencies: { ai?: Pick<AIService, 'generateRevision'> } = {}
 ) {
-  checkRevisionFields(args, [...revisionWriteFields, ...revisionHashFields, 'requestId', 'expectedRequestHash'])
+  checkRevisionFields(args, [...revisionWriteFields, ...revisionHashFields, 'requestId', 'expectedRequestHash', 'referenceScope'])
   const projectId = findProjectId(data, args)
   const identity = commandIdentity(args, 'generate_revision_version', projectId)
   const reason = requiredString(args, 'reason')
@@ -42,6 +42,11 @@ export async function generateAgentRevisionVersion(
   if (request.sourceDraftContentHash && request.sourceDraftContentHash !== resolved.source.sourceContentHash) throw new Error('Revision request belongs to an older source.')
   const range = request.targetRange ? findRewriteRange(resolved.body, request.targetRange) : null
   if (request.targetRange && !range) throw new Error('Local revision target must match the source exactly once.')
+  if (args.referenceScope !== undefined && args.referenceScope !== 'full_chapter' && args.referenceScope !== 'nearby_paragraphs') {
+    throw new Error('referenceScope must be full_chapter or nearby_paragraphs.')
+  }
+  const nearbyStyle = args.referenceScope === 'nearby_paragraphs'
+  if (nearbyStyle && (!range || request.type !== 'polish_style')) throw new Error('nearby_paragraphs requires a polish_style request with a unique targetRange.')
   const scoped = projectData(data, projectId)
   const project = data.projects.find((item) => item.id === projectId)!
   const context = buildRevisionAiContext({ ...scoped, project, selectedChapter: resolved.chapter ?? null, selectedDraft: resolved.draft ?? null })
@@ -61,7 +66,7 @@ export async function generateAgentRevisionVersion(
   })
   const result = await ai.generateRevision({
     type: request.type, instruction: request.instruction, fullChapterText: resolved.body,
-    revisionScope: range ? 'local' : 'full', ...(range ? { targetRange: range.text } : {})
+    revisionScope: range ? 'local' : 'full', ...(range ? { targetRange: range.text, ...(nearbyStyle ? { nearbyStyleOffset: range.start } : {}) } : {})
   }, context, { runId: aiRunId, clientCallId: identity.id })
   if (!result.ok || !result.usedAI || !result.data?.revisedText.trim()) {
     throw new Error(!result.usedAI ? 'AI did not generate a revision; no fallback prose was saved.' :

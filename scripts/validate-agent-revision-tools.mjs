@@ -564,6 +564,25 @@ try {
       await assert.rejects(create({ actorTag: '精修' }), /different command/)
       assert.deepEqual(await h.snapshot(), saved)
     })
+    await test(`${kind}: wording-only nearby reference preserves the full candidate, full reference is the default`, async () => {
+      const data = fixture(), omitted = 'ONLY_AT_THE_FAR_END'
+      const source = ['Previous lamp.', target, 'Next lamp.', ('Over the bridge. ').repeat(65), omitted].join('\n\n')
+      data.chapters[0].body = source
+      const h = await harness(kind, data)
+      const request = await h.request({ type: 'polish_style', targetRange: target })
+      h.respond(async () => ({ ok: true, content: JSON.stringify({ revisedText: replacement, changedSummary: '', risks: '', preservedFacts: '' }) }))
+      const nearby = await h.generate(request, { referenceScope: 'nearby_paragraphs' })
+      const wire = JSON.stringify(h.calls[0].messages)
+      for (const text of ['Previous lamp.', target, 'Next lamp.']) assert.ok(wire.includes(text))
+      assert.ok(!wire.includes(omitted))
+      assert.equal((await h.call('getRevisionVersion', { versionId: nearby.version.id, detail: 'full' })).version.body, source.replace(target, replacement))
+      assert.equal((await h.snapshot()).data.chapters[0].body, source)
+      await h.generate(request, { operationId: 'full-reference' })
+      assert.ok(JSON.stringify(h.calls[1].messages).includes(omitted))
+      const wrongType = await h.request({ operationId: 'continuity-request', type: 'fix_character_knowledge', targetRange: target })
+      await assert.rejects(h.generate(wrongType, { operationId: 'wrong-scope', referenceScope: 'nearby_paragraphs' }), /polish_style/)
+      assert.equal(h.calls.length, 2)
+    })
     await test(`${kind}: failed AI returns no fabricated version; local broader response requires acknowledgement`, async () => {
       const h = await harness(kind)
       const req = await h.request({ targetRange: target })

@@ -75,7 +75,9 @@ export async function generateRevisionFromCurrent(
     // Validate the selection before a paid request, not only when merging its response.
     if (isLocalRevision) mergeLocalRevisionSafely(fullChapterText, rawTarget, rawTarget.trim())
     const generationRequest: RevisionGenerationRequest = { type, targetRange: isLocalRevision ? rawTarget.trim() : undefined,
-      instruction: finalInstruction, revisionScope: isLocalRevision ? 'local' : 'full', fullChapterText }
+      instruction: finalInstruction, revisionScope: isLocalRevision ? 'local' : 'full', fullChapterText,
+      ...(isLocalRevision && override?.nearbyStyleOffset !== undefined
+        ? { nearbyStyleOffset: override.nearbyStyleOffset + rawTarget.length - rawTarget.trimStart().length } : {}) }
     const preparedContext = buildRevisionContext()
     if (context.confirmUsage && !await context.confirmUsage(generationRequest, preparedContext)) return
     setLoading(true)

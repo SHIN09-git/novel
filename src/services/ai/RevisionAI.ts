@@ -4,6 +4,7 @@ import { REVISION_SYSTEM_PROMPT, buildRevisionUserPrompt } from './AIPromptTempl
 import { ensureRevisionResult } from './AIResponseNormalizer'
 import { validateRevisionResultSchema } from './AISchemaValidator'
 import type { AIRequestControl } from './AIJsonClient'
+import { expandSparseRevision, nearbyStyleContext, supportsSparseRevision, validateSparseRevision } from './revisionTransport'
 
 function defaultRevisionInstruction(type: RevisionGenerationRequest['type']): string {
   const instructions: Partial<Record<RevisionGenerationRequest['type'], string>> = {
@@ -22,8 +23,12 @@ function defaultRevisionInstruction(type: RevisionGenerationRequest['type']): st
 
 export function revisionMessages(request: RevisionGenerationRequest, context: string) {
   const normalized = { ...request, instruction: request.instruction || defaultRevisionInstruction(request.type) }
-  return [{ role: 'system', content: REVISION_SYSTEM_PROMPT },
-    { role: 'user', content: buildRevisionUserPrompt(normalized, context) }] as const
+  const nearby = nearbyStyleContext(normalized)
+  const system = nearby
+    ? '你是小说文字编辑。只润色选区，保留原意、作者声音、人物意图、已知事实与伏笔边界。不续写，不凭空补心理、动作或设定。只输出严格 JSON。'
+    : REVISION_SYSTEM_PROMPT
+  return [{ role: 'system', content: system },
+    { role: 'user', content: buildRevisionUserPrompt(normalized, context, nearby) }] as const
 }
 
 export class RevisionAI {
@@ -44,14 +49,15 @@ export class RevisionAI {
       preservedFacts: '未改动剧情事实、角色状态和伏笔状态。'
     }
     const [system, user] = revisionMessages(request, context)
+    const sparse = supportsSparseRevision(request)
 
     return this.client.requestJson(
       system.content,
       user.content,
-      ensureRevisionResult,
+      sparse ? value => ensureRevisionResult(expandSparseRevision(value, request.fullChapterText, request.type === 'reduce_ai_tone')) : ensureRevisionResult,
       fallback,
       undefined,
-      validateRevisionResultSchema,
+      sparse ? validateSparseRevision : validateRevisionResultSchema,
       { ...requestControl, phase: 'revision' }
     )
   }

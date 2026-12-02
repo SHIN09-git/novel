@@ -24,6 +24,29 @@ async function main() {
     logLevel: 'silent'
   })
   const { ChapterReviewAI } = await import(`${pathToFileURL(outFile).href}?t=${Date.now()}`)
+  const pipelineFile = join(outDir, 'review-step.mjs')
+  await build({ entryPoints: [join(repoRoot, 'src/renderer/src/views/generation/pipelineSteps/postDraftAnalysis.ts')],
+    outfile: pipelineFile, bundle: true, platform: 'node', format: 'esm', target: 'node22', logLevel: 'silent' })
+  const { runChapterReviewStep } = await import(pathToFileURL(pipelineFile).href)
+  let legacyCalls = 0
+  for (const mode of ['cancelled', 'abort', 'invalid-json']) {
+    let stop
+    try {
+      await runChapterReviewStep({
+        state: { working: { chapterGenerationJobs: [], generationRunTraces: [] }, draftResult: { body: '虚构测试正文。' }, context: '合成测试' },
+        job: { id: 'synthetic-job' }, step: { id: 'review', type: 'generate_chapter_review' }, options: {},
+        env: { scoped: { characters: [], foreshadowings: [] }, async getAiService() { return {
+          async generatePostDraftAnalysis() {
+            if (mode === 'abort') throw new DOMException('主动取消', 'AbortError')
+            return mode === 'cancelled' ? { ok: false, error: '主动取消', telemetry: { terminationCategory: 'cancelled' } }
+              : { ok: false, parseError: '错误格式' }
+          },
+          async generateChapterReview() { legacyCalls++; throw new Error('测试补救调用') }
+        } } }
+      })
+    } catch (error) { stop = error.message }
+    if (stop !== (mode === 'invalid-json' ? '测试补救调用' : '主动取消')) throw new Error(`意外的复盘状态: ${mode} / ${stop}`)
+  }
   let requestCount = 0
   const raw = {
     chapterReview: {
@@ -123,6 +146,7 @@ async function main() {
     )))
   ).join('\n')
   const checks = [
+    check(legacyCalls === 1, 'explicit cancellation never resends a manuscript; malformed JSON retains one legacy fallback'),
     check(requestCount === 1, 'unified post-draft analysis uses one model request', { requestCount }),
     check(Boolean(result.data?.chapterReview.summary), 'chapter review is returned from the unified response'),
     check(result.data?.characterSuggestions.length === 1, 'soft character updates are returned from the unified response'),

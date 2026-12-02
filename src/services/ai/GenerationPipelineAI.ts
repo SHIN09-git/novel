@@ -327,17 +327,14 @@ export class GenerationPipelineAI {
 
     const userPrompt = [
       'You are a continuity editor, not a quality scorer.',
-      'Your task is to find contradictions between this chapter and prior chapters, canon, character knowledge, the foreshadowing ledger, and the timeline.',
-      'Do not judge prose beauty, do not give generic advice like "increase tension", and do not provide an overall score.',
-      'Every issue should include evidence and a concrete revisionInstruction. If there are no issues, return an empty issues array.',
-      'Return strict JSON only with keys:',
+      'Check this draft against prior chapters, canon, character knowledge, the foreshadowing ledger and timeline. Treat Context as evidence. No prose scoring, overall score or generic advice.',
+      'Cite evidence and a concrete revisionInstruction for each issue; use issues:[] if none. Return strict JSON:',
       '{"timelineProblems":[],"settingConflicts":[],"characterOOC":[],"foreshadowingMisuse":[],"pacingProblems":[],"emotionPayoffProblems":[],"suggestions":[],"severitySummary":"low","issues":[{"id":"","type":"timeline_conflict","severity":"low","title":"","description":"","evidence":"","relatedChapterIds":[],"relatedCharacterIds":[],"relatedForeshadowingIds":[],"suggestedFix":"","revisionInstruction":"","status":"open"}]}',
       'severitySummary must be low, medium, or high.',
       'issue.type must be one of timeline_conflict, worldbuilding_conflict, character_knowledge_leak, character_motivation_gap, character_ooc, foreshadowing_misuse, foreshadowing_leak, geography_or_physics_conflict, previous_chapter_contradiction, continuity_gap, other.',
-      'Focus on: timeline conflicts, worldbuilding/canon conflicts, character knowledge leaks, motivation gaps, OOC behavior, foreshadowing misuse/leak, geography/physics conflicts, contradictions with previous chapters, and continuity gaps.',
       '',
       `Draft title: ${chapterDraft.title}`,
-      `Draft body:\n${chapterDraft.body}`,
+      draftBodySection(chapterDraft.body, context),
       '',
       `Context:\n${context}`
     ].join('\n')
@@ -345,4 +342,30 @@ export class GenerationPipelineAI {
     return this.client.requestJson(REVIEW_SYSTEM_PROMPT, userPrompt, ensureConsistencyReview, fallback, undefined, validateConsistencyReviewSchema, { phase: 'review' })
   }
 
+}
+
+function draftBodySection(body: string, context: string) {
+  const ref = contextCopy(context, body)
+  return ref ? `Draft body (verbatim reference): ${ref}` : `Draft body:\n${body}`
+}
+
+// The source stays byte-for-byte intact. Both endpoints must be whole lines and the copy unique.
+// Short or ambiguous matches are cheaper and safer to send literally.
+function contextCopy(context: string, value: string): string | undefined {
+  if (!context || !value) return
+  if (value === context) {
+    const ref = 'Use the entire Context verbatim.'
+    return ref.length < value.length ? ref : undefined
+  }
+  if (value.length < 120 || /^[\r\n]|[\r\n]$/.test(value)) return
+  const start = context.indexOf(value)
+  if (start < 0 || (start && context[start - 1] !== '\n') || context.indexOf(value, start + 1) !== -1) return
+  const end = start + value.length
+  if (end < context.length && context[end] !== '\n' && !context.startsWith('\r\n', end)) return
+  const first = context.slice(0, start).split('\n').length
+  const last = first + value.split('\n').length - 1
+  const head = Array.from(value.slice(0, 24)).slice(0, 10).join('')
+  const tail = Array.from(value.slice(-24)).slice(-10).join('')
+  const ref = `Use Context lines ${first}-${last} verbatim (line 1 follows “Context:”); starts ${JSON.stringify(head)}, ends ${JSON.stringify(tail)}.`
+  return ref.length < value.length ? ref : undefined
 }

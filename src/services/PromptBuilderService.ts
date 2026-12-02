@@ -1,3 +1,4 @@
+import { proseOutputFormat } from './promptFormatters/reviewContext'
 import type {
   BuildPromptResult,
   ChapterContinuityBridge,
@@ -383,14 +384,7 @@ export class PromptBuilderService {
         priority: 14,
         source: 'prompt_builder',
         enabled: config.modules.outputFormat,
-        body: [
-          `请直接输出第 ${target} 章正文。`,
-          '保留清晰场景推进、人物动作、对话和心理变化。',
-          isOpeningChapter
-            ? '章节结尾只执行任务契约指定的生活动作与信息边界，不额外强化危险、宿命或网文式钩子。'
-            : '章节结尾必须形成任务指定的钩子，但不要用作者说明替代正文。',
-          '不要输出大纲、分析、注释或 Markdown 标题，除非用户另行要求。'
-        ].join('\n'),
+        body: proseOutputFormat(target),
         reason: '最后限定输出形态，避免模型输出分析、任务书或 Markdown 大纲。'
       }
     ]

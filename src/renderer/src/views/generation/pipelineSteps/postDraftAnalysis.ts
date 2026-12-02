@@ -18,6 +18,7 @@ import { noveltyAdjustedConfidence, noveltyWarnings, serializeOutput } from '../
 import { parseOutput } from '../pipelineRuntimeBasics'
 import type { PipelineStepHandlerContext } from '../pipelineRunnerTypes'
 import { candidateDraftBinding } from '../../../../../services/CandidateDraftSource'
+import { contextForReview } from '../../../../../services/promptFormatters/reviewContext'
 
 function meaningfulText(value: unknown): string {
   return String(value ?? '').trim()
@@ -90,17 +91,19 @@ export async function runChapterReviewStep(ctx: PipelineStepHandlerContext) {
   const characterIds = new Set(analysisCharacters.map((character) => character.id))
   const foreshadowingIds = new Set(analysisForeshadowings.map((item) => item.id))
   const supportsUnifiedAnalysis = typeof aiService.generatePostDraftAnalysis === 'function'
+  const reviewContext = contextForReview(state.context, job.contextSource, job.targetChapterOrder)
   let unifiedResult: Awaited<ReturnType<typeof aiService.generatePostDraftAnalysis>> | null = null
   let unifiedThrownError = ''
   if (supportsUnifiedAnalysis) {
     try {
       unifiedResult = await aiService.generatePostDraftAnalysis(
         state.draftResult.body,
-        state.context,
+        reviewContext,
         analysisCharacters,
         analysisForeshadowings
       )
     } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') throw error
       unifiedThrownError = errorText(error)
     }
   }
@@ -113,6 +116,10 @@ export async function runChapterReviewStep(ctx: PipelineStepHandlerContext) {
       unifiedResult.telemetry,
       unifiedResult.ok && Boolean(unifiedResult.data) ? 'success' : 'failed'
     )
+    // A cancelled paid call is not a schema failure. Do not resend the manuscript.
+    if (unifiedResult.telemetry?.terminationCategory === 'cancelled') {
+      throw new Error(unifiedResult.error || '本次章节复盘已取消。')
+    }
   }
   const unifiedSucceeded = Boolean(
     unifiedResult?.data && unifiedResult.ok !== false && unifiedResult.usedAI !== false && !unifiedResult.parseError
@@ -121,7 +128,7 @@ export async function runChapterReviewStep(ctx: PipelineStepHandlerContext) {
     ? ensurePostDraftAnalysis(unifiedResult.data, characterIds, foreshadowingIds)
     : null
   const legacyResult = !unifiedAnalysis && typeof aiService.generateChapterReview === 'function'
-    ? await aiService.generateChapterReview(state.draftResult.body, state.context)
+    ? await aiService.generateChapterReview(state.draftResult.body, reviewContext)
     : null
   if (legacyResult) {
     state.working = appendGenerationRunTraceAiCall(

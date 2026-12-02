@@ -73,10 +73,11 @@ export function RevisionComparisonPanel({
       readOnly
       rows={hasVersions ? 10 : 18}
       onStatusChange={onMessage}
-      onRewriteRequest={({ action, selectedText, customInstruction }) =>
+      onRewriteRequest={({ action, selectedText, selectionStart, customInstruction }) =>
         onGenerateRevision({
           type: action.type,
           targetRange: selectedText,
+          ...(action.id === 'polish-nearby' ? { nearbyStyleOffset: selectionStart } : {}),
           instruction: customInstruction || action.instruction
         })
       }

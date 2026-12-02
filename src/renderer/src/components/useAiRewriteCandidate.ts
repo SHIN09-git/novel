@@ -94,7 +94,8 @@ export function useAiRewriteCandidate(input: RewriteCandidateInput) {
       if (!request.attachService(control, service)) return
       const result = await service.generateRevision({
         type: action.type, revisionScope: 'local', fullChapterText: start.sourceBody,
-        targetRange: start.selection.text, instruction: start.instruction || action.instruction
+        targetRange: start.selection.text, instruction: start.instruction || action.instruction,
+        ...(action.id === 'polish-nearby' ? { nearbyStyleOffset: start.selection.start } : {})
       }, start.context, { runId: control.runId, clientCallId: control.callId })
       if (!request.isCurrent(control)) return
       if (!result.usedAI) return report(result.error || '本次没有生成 AI 修订，原文和已有候选未修改。请检查模型配置后重试。')

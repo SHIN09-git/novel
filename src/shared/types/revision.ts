@@ -40,6 +40,8 @@ export interface RevisionGenerationRequest {
   revisionScope: RevisionScope
   fullChapterText: string
   targetRange?: string
+  /** Only set for a local wording pass that explicitly requests nearby paragraphs. */
+  nearbyStyleOffset?: number
 }
 
 export interface RevisionCommitBundle {

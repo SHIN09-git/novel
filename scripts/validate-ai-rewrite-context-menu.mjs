@@ -44,7 +44,9 @@ check('component can lazy-load AI service for rewrite actions', /getAiService\?:
 check('chapter editor uses AI rewrite textarea for manuscript body', /AiRewriteTextArea/.test(chapterEditor) && /label="正文稿纸"/.test(chapterEditor))
 check('chapters view passes lazy AI service getter and chapter context into editor', /getAiService=\{chapterAi\.getAiService\}/.test(chaptersView) && /aiRewriteContext=\{buildChapterContext\}/.test(chaptersView))
 check('revision studio imports AI rewrite textarea', /AiRewriteTextArea/.test(revisionStudio))
-check('revision original text can send selected text into local revision generation', /onRewriteRequest=\{\(\{ action, selectedText, customInstruction \}\)/.test(revisionStudio) && /targetRange: selectedText/.test(revisionStudio))
+check('revision original text sends the selection, location and instruction to local revision generation',
+  /onRewriteRequest=\{/.test(revisionStudio) && /targetRange: selectedText/.test(revisionStudio) &&
+  /nearbyStyleOffset: selectionStart/.test(revisionStudio) && /instruction: customInstruction \|\| action.instruction/.test(revisionStudio))
 check(
   'editable revision versions can rewrite selected text in place',
   /value=\{selectedVersionForView\.body\}/.test(revisionStudio) &&

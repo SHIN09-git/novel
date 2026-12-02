@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -17,6 +18,7 @@ function walk(dir, files = []) {
   const full = join(root, dir)
   if (!existsSync(full)) return files
   for (const entry of readdirSync(full)) {
+    if (dir === '.' && archiveBuildDirectories.has(entry)) continue
     const relative = join(dir, entry)
     const absolute = join(root, relative)
     const stat = statSync(absolute)
@@ -92,18 +94,12 @@ check('release token scanner accepts punctuation after a standalone token', open
 check('release token scanner ignores filename suffixes', !openAiLookingTokenPattern.test('03-high-risk-confirmation.png'))
 check('release token scanner ignores embedded token-shaped identifiers', !openAiLookingTokenPattern.test(`qa-${syntheticProviderToken}`))
 
-const filesToScan = walk('.')
-  .filter((file) => !file.startsWith(`node_modules${'\\'}`))
-  .filter((file) => !file.startsWith(`.git${'\\'}`))
-  .filter((file) => !file.startsWith(`out${'\\'}`))
-  .filter((file) => !file.startsWith(`tmp${'\\'}`))
-  .filter((file) => !file.startsWith(`.npm-cache${'\\'}`))
-  .filter((file) => !file.startsWith(`.electron-builder-cache${'\\'}`))
-  .filter((file) => !file.startsWith(`dist${'\\'}`))
-  .filter((file) => !file.startsWith(`dist-launcher${'\\'}`))
-  .filter((file) => !file.startsWith(`release${'\\'}`))
-  .filter((file) => !file.startsWith(`release-fixed${'\\'}`))
-  .filter((file) => !file.startsWith(`releases${'\\'}`))
+// Include pending public files and even force-added ignored files, not an author's private working library.
+const archiveBuildDirectories = new Set(['node_modules', '.git', 'out', 'tmp', '.npm-cache', '.electron-builder-cache', 'dist', 'dist-launcher', 'release', 'release-fixed', 'releases'])
+const releaseFiles = existsSync(join(root, '.git'))
+  ? execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean)
+  : walk('.')
+const filesToScan = releaseFiles
   .filter((file) => !/\.(png|jpg|jpeg|gif|ico|exe|dll|bin)$/i.test(file))
 
 const suspicious = []

@@ -1,5 +1,6 @@
 import type { RevisionGenerationRequest, RevisionRequestType } from '../../shared/types'
 import { LESS_AI_TONE_REVISION_GUIDANCE } from './LessAiToneSkill'
+import { nearbyStyleContext, supportsSparseRevision } from './revisionTransport'
 
 export const REVIEW_SYSTEM_PROMPT = [
   '你不是小说续写助手，而是小说编辑和长篇上下文管理员。',
@@ -80,15 +81,22 @@ function trimmedText(value: string | null | undefined): string {
   return String(value ?? '').trim()
 }
 
-export function buildRevisionUserPrompt(request: RevisionPromptInput, context: string): string {
+export function buildRevisionUserPrompt(request: RevisionPromptInput, context: string,
+  nearby: string | null = nearbyStyleContext(request)): string {
   const isLocal = request.revisionScope === 'local'
   const lessAiToneSection = request.type === 'reduce_ai_tone' ? LESS_AI_TONE_REVISION_GUIDANCE : ''
   const contextText = trimmedText(context)
   const fullChapterText = trimmedText(request.fullChapterText)
   const targetRange = trimmedText(request.targetRange)
+  if (nearby) {
+    return [`用户指令：${request.instruction}`, contextText ? `项目上下文：\n${contextText}` : '无额外项目资料，勿补写设定。',
+      nearby, `仅修改此选区：\n${targetRange}`,
+      '返回 {"revisedText":"仅选区改稿","changedSummary":"","risks":"","preservedFacts":""}。'].join('\n\n')
+  }
   const contextSection = contextText
     ? `项目上下文：\n${contextText}`
     : '项目上下文：未提供。修订时只依据章节正文、修订类型和用户指令；不要补写背景设定。'
+  const sparse = supportsSparseRevision(request)
   const fullChapterSection = fullChapterText
     ? `fullChapterText（完整章节，${isLocal ? '仅作上下文，不要整体返回' : '全文修订对象'}）：\n${fullChapterText}`
     : [
@@ -115,7 +123,9 @@ export function buildRevisionUserPrompt(request: RevisionPromptInput, context: s
   }
   return [
     '请根据修订类型与用户指令修订文本。只输出严格 JSON：',
-    '{"revisedText":"","changedSummary":"","risks":"","preservedFacts":""}',
+    sparse
+      ? '{"edits":[{"before":"原文唯一片段","after":"替换文字"}],"changedSummary":"","risks":"","preservedFacts":""}'
+      : '{"revisedText":"","changedSummary":"","risks":"","preservedFacts":""}',
     `修订类型：${request.type}（${revisionTypeLabel(request.type)}）`,
     `revisionScope：${request.revisionScope}`,
     `用户指令：${request.instruction || '按修订类型处理'}`,
@@ -123,7 +133,9 @@ export function buildRevisionUserPrompt(request: RevisionPromptInput, context: s
     '输出合约：',
     isLocal
       ? '- local 模式：revisedText 必须只包含 targetRange 修订后的目标片段，不改写或返回其他文字。程序会负责把片段合并回 fullChapterText。'
-      : '- full 模式：revisedText 必须返回完整章节正文。',
+      : sparse
+        ? '- full 模式：只传实际改动。before 必须逐字取自同一行，且在原文中仅出现一次；各处互不重叠，未改文字由程序照原样保留。无需改动时返回 edits: []。改动密集、涉及换行或无法唯一定位时，用完整章节的 revisedText 替代 edits，不要同时返回两者。'
+        : '- full 模式：revisedText 必须返回完整章节正文。',
     '',
     '修订约束：',
     '- 修复一致性问题时，只处理指定问题，不改动无关剧情；必须保留伏笔 treatmentMode 的限制。',

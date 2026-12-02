@@ -16,14 +16,10 @@ import type {
   QualityGateReport,
   RedundancyReport
 } from '../shared/types'
-import {
-  QUALITY_GATE_HUMAN_REVIEW_SCORE,
-  QUALITY_GATE_PASS_SCORE,
-  qualityGateSatisfiesPassCriteria,
-  shouldQualityGateRequireHumanReview
-} from '../shared/qualityGatePolicy'
+import { qualityGateSatisfiesPassCriteria, shouldQualityGateRequireHumanReview } from '../shared/qualityGatePolicy'
 import { NoveltyDetector } from './NoveltyDetector'
 import { taskReviewContext } from './promptFormatters/chapterTaskConstraints'
+import { contextForReview } from './promptFormatters/reviewContext'
 import { draftContentHash } from './DraftDiagnosticBindingService'
 import { hardCanonAuditMatchesBody, withCurrentHardCanonAudit } from './qualityGate/hardCanonQuality'
 import { activeConsistencyIssues, applyConsistencyFindings, applyLocalGuardrails, applyNoveltyAudit } from './qualityGate/evaluationMergers'
@@ -108,7 +104,7 @@ export class QualityGateService {
     if (options.aiService) {
       const result = await options.aiService.generateQualityGateReport(
         options.chapterDraft,
-        taskReviewContext(reviewContext, options.chapterTask, options.targetChapterOrder === 1),
+        taskReviewContext(contextForReview(reviewContext, options.contextSource, options.targetChapterOrder), options.chapterTask, options.targetChapterOrder === 1),
         options.chapterPlan, {
           targetChapterOrder: options.targetChapterOrder,
           hasAuthoritativeChapterTask: options.hasAuthoritativeChapterTask

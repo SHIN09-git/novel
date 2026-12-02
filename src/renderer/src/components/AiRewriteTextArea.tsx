@@ -41,7 +41,7 @@ interface AiRewriteTextAreaProps {
   onStatusChange?: (message: string) => void
   scopeKey?: string | number | null
   rewriteTarget?: QuickRewriteTarget
-  onRewriteRequest?: (payload: { action: AiRewriteAction; selectedText: string; customInstruction: string }) => Promise<void> | void
+  onRewriteRequest?: (payload: { action: AiRewriteAction; selectedText: string; selectionStart: number; customInstruction: string }) => Promise<void> | void
 }
 
 export function AiRewriteTextArea({
@@ -135,7 +135,7 @@ export function AiRewriteTextArea({
       const sourceScopeKey = scopeKey
       setCallbackBusyActionId(action.id)
       try {
-        await onRewriteRequest({ action, selectedText: selected.text, customInstruction: finalInstruction })
+        await onRewriteRequest({ action, selectedText: selected.text, selectionStart: selected.start, customInstruction: finalInstruction })
         if (isAiRewriteScopeCurrent(sourceScopeKey, scopeKeyRef.current)) setSelection(null)
       } catch (error) {
         onStatusChange?.(error instanceof Error ? error.message : 'AI 快速重写失败。')

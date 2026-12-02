@@ -20,6 +20,8 @@ import {
   ensurePostDraftAnalysis
 } from './AIResponseNormalizer'
 import {
+  type AISchemaValidationResult,
+  formatSchemaValidationError,
   validateChapterReviewSchema,
   validateCharacterSuggestionsSchema,
   validateForeshadowingExtractionSchema,
@@ -27,6 +29,7 @@ import {
   validatePostDraftAnalysisSchema
 } from './AISchemaValidator'
 import { StageSummaryService } from '../StageSummaryService'
+import { reviewEvidenceContext } from '../qualityGate/reviewEvidenceContext'
 
 function cleanText(value: unknown): string {
   return String(value ?? '').trim()
@@ -47,6 +50,10 @@ function chapterTextBlock(chapterText: string): string {
         '章节正文：<missing>',
         '未提供章节正文。不要提取候选、不要生成复盘事实；返回空数组或空字段。'
       ].join('\n')
+}
+
+function reviewContextBlock(context: string, chapterText: string): string {
+  return contextBlock('上下文', reviewEvidenceContext(cleanText(context), cleanText(chapterText)))
 }
 
 function listBlock(label: string, rows: string[], emptyText: string): string {
@@ -88,6 +95,58 @@ function emptyForeshadowingExtraction(): ForeshadowingExtractionResult {
   }
 }
 
+const stateField = 'characterStateChangeSuggestions'
+const { characterStateChangeSuggestions, ...reviewFields } = emptyChapterReview()
+const postDraftShape = JSON.stringify({
+  chapterReview: reviewFields, characterStateChangeSuggestions, characterSuggestions: [], foreshadowingExtraction: emptyForeshadowingExtraction()
+})
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+// Compare the decoded JSON before normalization can discard or coerce a conflicting value.
+function sameJson(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((value, index) => sameJson(value, right[index]))
+  }
+  if (!isJsonObject(left) || !isJsonObject(right)) return false
+  const keys = Object.keys(left)
+  return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) && sameJson(left[key], right[key]))
+}
+
+// Only the API accepts the flat field. Step output and stored candidates keep the nested shape.
+function readPostDraftWire(value: unknown): { payload: unknown; validation: AISchemaValidationResult } {
+  const invalid = (path: string, message: string) => ({
+    payload: null, validation: { ok: false, schemaName: '统一章节生成后分析', issues: [{ path, message }] }
+  })
+  if (!isJsonObject(value)) return invalid('$', '统一复盘必须是 JSON 对象。')
+  const { chapterReview, characterStateChangeSuggestions: top, ...rest } = value
+  if (!isJsonObject(chapterReview)) return invalid('$.chapterReview', '必须是章节复盘对象。')
+  const nested = chapterReview[stateField]
+  const hasTop = Object.hasOwn(value, stateField)
+  const hasNested = Object.hasOwn(chapterReview, stateField)
+  const topPath = '$.' + stateField
+  const nestedPath = '$.chapterReview.' + stateField
+  if (!hasTop && !hasNested) return invalid(topPath, '缺少硬状态候选数组，不能视为无变化。')
+  if (hasTop && !Array.isArray(top)) return invalid(topPath, '必须是数组。')
+  if (hasNested && !Array.isArray(nested)) return invalid(nestedPath, '必须是数组。')
+  if (hasTop && hasNested && !sameJson(top, nested)) return invalid(topPath, '顶层与 chapterReview 内的硬状态候选不一致。')
+  const payload = hasTop ? { ...rest, chapterReview: { ...chapterReview, [stateField]: top } } : value
+  const validation = validatePostDraftAnalysisSchema(payload)
+  if (hasTop && !validation.ok) {
+    for (const issue of validation.issues) {
+      if (issue.path.startsWith(nestedPath)) issue.path = topPath + issue.path.slice(nestedPath.length)
+    }
+  }
+  return { payload, validation }
+}
+
+export function validatePostDraftAnalysisWireSchema(value: unknown): AISchemaValidationResult {
+  return readPostDraftWire(value).validation
+}
+
 export class ChapterReviewAI {
   constructor(private readonly client: AIClient) {}
 
@@ -108,15 +167,13 @@ export class ChapterReviewAI {
     }
     const userPrompt = [
       '请一次完成章节生成后的结构化分析，输出严格 JSON，不要写审稿散文。',
-      '这次响应同时服务章节复盘、角色变化候选和伏笔变化候选，避免对同一正文重复调用模型。',
-      '输出结构：',
-      '{"chapterReview":{"summary":"","newInformation":"","characterChanges":"","newForeshadowing":"","resolvedForeshadowing":"","endingHook":"","riskWarnings":"","continuityBridgeSuggestion":{"lastSceneLocation":"","lastPhysicalState":"","lastEmotionalState":"","lastUnresolvedAction":"","lastDialogueOrThought":"","immediateNextBeat":"","mustContinueFrom":"","mustNotReset":"","openMicroTensions":""},"characterStateChangeSuggestions":[]},"characterSuggestions":[],"foreshadowingExtraction":{"newForeshadowingCandidates":[],"advancedForeshadowingIds":[],"resolvedForeshadowingIds":[],"abandonedForeshadowingCandidates":[],"statusChanges":[]}}',
-      'chapterReview.characterStateChangeSuggestions 只提取会造成连续性硬伤的现金、物品、位置、伤势、知识、承诺和能力限制。',
-      'characterSuggestions 只记录具有后续影响的情绪、关系或行动倾向变化，字段为 characterId, changeSummary, newCurrentEmotionalState, newRelationshipWithProtagonist, newNextActionTendency, relatedChapterId, confidence。',
-      'foreshadowingExtraction 的新增候选必须确有未来兑现价值；已有伏笔只使用给定 ID，不能把正文中的普通细节全部升级成伏笔。',
-      'chapterReview、characterSuggestions、foreshadowingExtraction 三块必须全部返回；没有变化时使用空字符串或空数组。',
-      '禁止输出“待补充”“暂无”“未命名伏笔”“状态变化”等占位候选。候选必须包含正文证据。',
-      '所有输出都只是 pending 候选，不得假定已经写入角色卡、伏笔账本或长期记忆。',
+      postDraftShape,
+      '以上四个顶层字段必须全部返回，无变化用空串或空数组。候选引用正文，角色/已有伏笔限给定 ID；均为 pending，不写回。禁用“待补充”“暂无”“未命名伏笔”“状态变化”等占位。',
+      'characterStateChangeSuggestions 与 chapterReview 并列。无硬状态变化也必须在顶层返回 "characterStateChangeSuggestions":[]，不要放进 chapterReview。',
+      '有钱物、位置、伤势、知识、承诺、能力限制等硬变化时须逐项提取：characterId,category,key,label,changeType,beforeValue,afterValue,delta,evidence,confidence,riskLevel,suggestedTransactionType,linkedCardFields[]。',
+      'characterSuggestions 只记影响后续的情绪、关系、行动：characterId,changeSummary,newCurrentEmotionalState,newRelationshipWithProtagonist,newNextActionTendency,relatedChapterId,confidence。',
+      '新增/废弃伏笔：title,description,firstChapterOrder,suggestedWeight(low|medium|high|payoff),recommendedTreatmentMode(hidden|hint|advance|mislead|pause|payoff),expectedPayoff,relatedCharacterIds[],notes。只新增有兑现价值者。',
+      'statusChanges：foreshadowingId,suggestedStatus,recommendedTreatmentMode,evidenceText,notes,confidence；提前兑现风险写入 notes。',
       '',
       listBlock(
         '可选角色',
@@ -132,7 +189,7 @@ export class ChapterReviewAI {
         '无已登记伏笔。'
       ),
       '',
-      contextBlock('上下文', context),
+      reviewContextBlock(context, chapterText),
       '',
       chapterTextBlock(chapterText)
     ].join('\n')
@@ -140,10 +197,14 @@ export class ChapterReviewAI {
     return this.client.requestJson(
       REVIEW_SYSTEM_PROMPT,
       userPrompt,
-      (value) => ensurePostDraftAnalysis(value, characterIds, foreshadowingIds),
+      (value) => {
+        const { payload, validation } = readPostDraftWire(value)
+        if (!validation.ok) throw new Error(formatSchemaValidationError(validation))
+        return ensurePostDraftAnalysis(payload, characterIds, foreshadowingIds)
+      },
       fallback,
       undefined,
-      validatePostDraftAnalysisSchema,
+      validatePostDraftAnalysisWireSchema,
       { phase: 'extraction' }
     )
   }
@@ -156,7 +217,7 @@ export class ChapterReviewAI {
       'continuityBridgeSuggestion 是下一章衔接建议：只提取上一章结尾时的位置、身体状态、情绪状态、未完成动作、最后一句话/念头、下一章第一拍、必须承接内容、禁止重置项和开放小张力。',
       'characterStateChangeSuggestions 只提取会导致硬伤的角色状态变化：现金、物品、位置、伤势、已知秘密、承诺、能力限制。不要提取一次性情绪。',
       '',
-      contextBlock('上下文', context),
+      reviewContextBlock(context, chapterText),
       '',
       chapterTextBlock(chapterText)
     ].join('\n')
@@ -181,7 +242,7 @@ export class ChapterReviewAI {
       '',
       `可选角色：\n${characters.map((character) => `${character.id} | ${character.name} | ${character.role}`).join('\n')}`,
       '',
-      contextBlock('上下文', context),
+      reviewContextBlock(context, chapterText),
       '',
       chapterTextBlock(chapterText)
     ].join('\n')
@@ -216,7 +277,7 @@ export class ChapterReviewAI {
       '',
       listBlock('可选角色', characters.map((character) => `${character.id} | ${character.name}`), '无可选角色。'),
       '',
-      contextBlock('上下文', context),
+      reviewContextBlock(context, chapterText),
       '',
       chapterTextBlock(chapterText)
     ].join('\n')

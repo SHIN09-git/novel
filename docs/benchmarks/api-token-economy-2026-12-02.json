@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-02",
+  "unit": "provider prompt_tokens + completion_tokens, except offlineEstimates",
+  "syntheticDataOnly": true,
+  "provider": { "model": "deepseek-flash", "temperature": 0.4, "max_tokens": 4096, "thinking": "disabled" },
+  "sameManuscript": {
+    "visibleCharacters": 1337,
+    "bodySha256": "4193f88ad61812d38df69f063ff8937e91b375d314a1d2471860370d352efffb",
+    "fixtureSha256": "e400f78e420cb45913d3e8c746c186b5ebd5c762ff5ab88801cf61670efe3bcc",
+    "planRequestSha256Both": "865a2cab7ad99caad6494834ee9ccfbdcc62ad04400fdb6afafa020610868d12",
+    "draftRequestSha256Both": "4be04a628b62974651de0602fb41b20e45b32116018482fb2801818f0f64f0b5",
+    "before": { "modelCalls": 5, "fallbackCalls": 1, "input": 16896, "output": 4044, "total": 20940, "reviewOnly": 13625, "pendingCandidates": 1, "combinedGateScore": 85, "pass": true },
+    "after": { "modelCalls": 4, "fallbackCalls": 0, "input": 13099, "output": 4242, "total": 17341, "reviewOnly": 10026, "pendingCandidates": 11, "combinedGateScore": 85, "pass": true },
+    "accounting": "Identical paid planning and writing receipts counted on each side for task comparison but billed only once. Changed reviewing requests went to the provider."
+  },
+  "selectionPolish": {
+    "sourceCharacters": 4002, "paragraphs": 31,
+    "fullReference": { "input": 3336, "output": 106, "total": 3442 },
+    "optInNearbyReference": { "input": 481, "output": 130, "total": 611 },
+    "note": "One selection, not a benchmark of full-chapter revision. Both preserved the two required movements; the nearby version made the exact number of taps less explicit."
+  },
+  "offlineEstimates": {
+    "history3": { "before": 22855, "after": 21642 },
+    "history120": { "before": 23561, "after": 22348 },
+    "fixedReplyTokens": 2578, "fullManuscriptReadTokensPerReview": 1608, "requiredFullReads": 2,
+    "conditionalFloor": 5794
+  },
+  "experimentalWritingNotShipped": [
+    { "visibleCharacters": 1917, "targetRange": [900, 1500], "combinedGateScore": 72, "pass": false },
+    { "visibleCharacters": 2285, "targetRange": [900, 1500], "combinedGateScore": 76, "pass": false }
+  ],
+  "allExperiments": {
+    "paidRequests": 28, "inputTokens": 86421, "outputTokens": 26779, "totalTokens": 113200,
+    "unpricedRequests": 0, "upperPriceRMBIgnoringCache": 0.387074, "authorizedLimitRMB": 5
+  },
+  "rawLedger": "tmp/live-chapter-tokens-20261202/shipping-closeout.json",
+  "localRunnerArchiveSha256": "49c4389a353164c31e6d4d3073c1caacbc2d08dc29ecf2e32aa0305c5f16894b"
+}
