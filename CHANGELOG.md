@@ -2,6 +2,11 @@
 
 ## 简体中文
 
+### 0.1.6-preview.24 - 点墨
+
+- 只想改几句话时，右键可选「仅参照邻段润色」；需要全章照应时，原来的全文润色仍然可用。MCP 也支持这个选项。
+- 精简复盘和质量门禁的重复输入，保留完整正文和审稿边界；章节计划与正文生成请求不变。同一份虚构稿的整章流程少用 17.2% token，另一份长章的单句润色少用 82.2%，不是对所有任务的承诺。见[用量对照](./docs/API_TOKEN_ECONOMY.md)。
+
 ### 0.1.6-preview.23 - 接笔
 
 - Agent 可在正式章节计划就绪后接手写正文，交稿后继续使用工作台审稿和质量门禁。模型步骤失败可为本次任务切换登记通道，无需修改全局设置或重写已保存的正文。
@@ -229,6 +234,11 @@
 ---
 
 ## English
+
+### 0.1.6-preview.24 - A Touch of Ink
+
+- Use nearby paragraphs as context for a small wording edit from the selection menu or MCP. Whole-chapter polish remains available.
+- Review requests omit repeated instructions while retaining the complete draft and review boundaries. Planning and prose requests are unchanged. See the [measured examples](./docs/API_TOKEN_ECONOMY.md) for the scope of the token savings.
 
 ### 0.1.6-preview.23 - The Handoff
 

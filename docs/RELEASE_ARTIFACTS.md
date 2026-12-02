@@ -19,6 +19,10 @@ Novel Director 的本地目录按用途分为三层：
 
 小说项目和 SQLite 用户数据库不存放在这些目录中，整理发行产物不会移动或删除用户数据。
 
+### Preview.24：点墨
+
+在 [Preview.24「点墨」下载页](https://github.com/SHIN09-git/novel/releases/tag/v0.1.6-preview.24)下载 Windows x64 安装包和同页的 `SHA256SUMS.txt`。免安装版从 `release/win-unpacked/Novel Director.exe` 启动。本次更新包括邻段润色和审稿请求精简，不改变书库格式。
+
 ### Preview.23：接笔
 
 [Preview.23「接笔」下载页](https://github.com/SHIN09-git/novel/releases/tag/v0.1.6-preview.23)提供 Windows 安装包和配套的 `SHA256SUMS.txt`。本版沿用 Preview.22.1 的应用 ID、SQLite 库格式和按角色配置的推理强度。Release 标签指向生成该安装包的源码提交，本地可在 `release/BUILD_INFO.json` 核对。
@@ -100,6 +104,8 @@ Novel Director 的本地目录按用途分为三层：
 清理后验证：类型检查通过；完整回归 137/137 通过；生产构建通过；当前 Preview.11 安装目录的启动与 SQLite smoke 通过；`git diff --check` 通过。验证日志保存在本机 `tmp/cleanup-20260912/`。
 
 ## English
+
+[Preview.24 (A Touch of Ink)](https://github.com/SHIN09-git/novel/releases/tag/v0.1.6-preview.24) includes the Windows x64 installer and its SHA-256 file. This update adds nearby-paragraph polish and shorter review requests without changing the library format.
 
 [Preview.23 (The Handoff)](https://github.com/SHIN09-git/novel/releases/tag/v0.1.6-preview.23) includes the Windows installer and its matching checksum. The release tag points to the installer source revision recorded in `BUILD_INFO.json`. This version retains Preview.22.1's application ID, storage format and per-role reasoning settings. Qualification used disposable libraries and the shipped MCP entry, not a live manuscript or a hosted model.
 
