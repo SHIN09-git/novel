@@ -13,6 +13,7 @@ import { checkGenerationGate, openBookWithOneGrant, rejectedRevisionMarker, veri
 import { openLibraryWithOneGrant, verifyArchiveAndHistory } from './utils/agent-library-management.mjs'
 import { mockAgentEndpoint, openPackagedAgentJourney } from './utils/packaged-agent-journey.mjs'
 import { openReviewRecovery } from './fixtures/agent-director-review-recovery.mjs'
+import { classifyWritingPost, extendDirective, previewWritingOrder, proseVoice, seedWritingCanon, verifyWritingArchive, verifyWritingPosts, verifyWritingWire, writingTransport } from './qa-packaged-writing-input.mjs'
 
 const tempRoot = join(repoRoot, 'tmp')
 const originalFetch = globalThis.fetch
@@ -27,23 +28,33 @@ const settlement = process.argv.includes('--chapter-settlement')
 const useWorkItems = priorityFixes || bookCreative || nativeProse || customWriting || settlement || process.argv.includes('--work-items')
 const useSqlite = process.argv.includes('--sqlite')
 const packaged = process.argv.includes('--packaged')
+const packagedWriting = packaged && customWriting
+if (packagedWriting) assert(!nativeProse, 'Choose model writing input or Agent-submitted prose for chapter 4, not both')
 if (packaged) assert(useSqlite && bookCreative && !priorityFixes, '--packaged requires --sqlite and an authorization workflow')
 const selected = process.argv.indexOf('--packaged-dir')
-let unpacked
+let unpacked, writingArchiveHash
 if (packaged) {
   assert(selected !== -1 && process.argv[selected + 1] && !process.argv[selected + 1].startsWith('-'),
     '--packaged requires --packaged-dir <candidate unpacked directory>; there is no release fallback')
   unpacked = await realpath(resolve(process.argv[selected + 1]))
   const gitCommon = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: repoRoot, encoding: 'utf8' }).trim()
   const oldPackage = join(dirname(gitCommon), 'release', 'win-unpacked')
-  assert(!existsSync(oldPackage) || relative(await realpath(oldPackage), unpacked) !== '', 'Refusing the main checkout release package')
+  if (packagedWriting) {
+    assert.notEqual(relative(oldPackage, unpacked), '', 'Refusing the main checkout release package')
+    const hashArg = process.argv.indexOf('--expected-asar-sha256')
+    if (hashArg !== -1) assert(process.argv[hashArg + 1], 'Missing expected ASAR SHA-256')
+    writingArchiveHash = await verifyWritingArchive(repoRoot, unpacked, hashArg === -1 ? undefined : process.argv[hashArg + 1])
+  } else assert(!existsSync(oldPackage) || relative(await realpath(oldPackage), unpacked) !== '', 'Refusing the main checkout release package')
 } else assert.equal(selected, -1, '--packaged-dir needs --packaged')
 const recoveryJourney = useSqlite && bookCreative && nativeProse && settlement
 await mkdir(tempRoot, { recursive: true })
 const directory = await mkdtemp(join(tempRoot, 'agent-director-journey-'))
 const logPath = packaged || recoveryJourney ? directory + '.jsonl' : null
+let writingCleanup
 const log = (event, details) => {
   if (logPath) appendFileSync(logPath, JSON.stringify({ at: new Date().toISOString(), event, ...details }) + '\n')
+  if (packagedWriting && event === 'process-cleanup') writingCleanup = { mcpExitCode: details.mcpExitCode,
+    desktopExitCode: details.desktopExitCode, remainingProcesses: details.remainingDesktopProcessIds.length }
 }
 if (logPath) console.log('JOURNEY_LOG', logPath)
 log('start', { repoRoot, directory, unpacked, packaged, argv: process.argv.slice(2) })
@@ -51,6 +62,8 @@ const workItemMode = useWorkItems ? { responseMode: 'work_item' } : {}
 let projectId = 'director-journey-project'
 const humanUpdateMarker = 'HUMAN_APPDATA_UPDATE_AFTER_CHAPTER_2'
 const mockRequests = []
+const wirePosts = []
+let writingPhase = 'outside', writingTool
 let pauseDraftChapter = 3
 let holdNextCustomProse
 
@@ -235,8 +248,10 @@ function completionResponse(payload) {
 function scriptedResponse(request) {
   const prompt = (request.messages ?? []).map((message) => String(message.content ?? '')).join('\n')
   const chapterOrder = chapterFromPrompt(prompt)
-  mockRequests.push({ chapterOrder, prompt })
-  return completionResponse(mockPayload(prompt))
+  mockRequests.push({ chapterOrder, prompt, ...(customWriting && prompt.includes(proseVoice) ? { messages: request.messages } : {}) })
+  const payload = mockPayload(prompt)
+  if (packagedWriting) wirePosts.push(classifyWritingPost(request, payload, writingPhase, writingTool, mockRequests.length))
+  return completionResponse(payload)
 }
 if (!packaged) globalThis.fetch = async (url, options = {}) => {
   const target = String(url)
@@ -352,6 +367,7 @@ async function loadApi() {
         "export { claimAgentJobExecution } from './src/agent/agentJobExecution'",
         "export { readCandidateDraftSource } from './src/services/CandidateDraftSource'",
         "export { invalidateDraftDiagnosticsAfterChange } from './src/services/DraftDiagnosticBindingService'",
+        ...(customWriting ? ["export { draftContentHash } from './src/services/DraftDiagnosticBindingService'"] : []),
         "export { normalizeAppData } from './src/shared/defaults'"
       ].join('\n'),
       resolveDir: repoRoot,
@@ -373,13 +389,21 @@ function withoutNullTimestamps(reference) {
     value !== null || (key !== 'sourceUpdatedAt' && key !== 'sourceSnapshotUpdatedAt')))
 }
 
-let storage, endpoint, packagedQa, recovery, releaseSummary
+let storage, endpoint, packagedQa, recovery, releaseSummary, writingGuard, writingProof, writingSummary, extendReadback
 try {
   process.env.NOVEL_DIRECTOR_API_REGISTRY = join(directory, 'registry.json')
   if (recoveryJourney) {
     recovery = await openReviewRecovery(scriptedResponse, log)
     if (!packaged) Object.assign(process.env, recovery.fixtureEnv)
-  } else if (packaged) endpoint = await mockAgentEndpoint(scriptedResponse)
+  } else if (packaged) endpoint = await mockAgentEndpoint((request, req) => {
+    if (packagedWriting) {
+      assert.equal(req.socket.remoteAddress, '127.0.0.1')
+      assert.equal(request.model, 'w08-local-mock')
+      assert(!Object.keys(req.headers).some(name => /authorization|api[-_]?key|cookie|token/i.test(name)), 'Unexpected credential header')
+    }
+    return scriptedResponse(request)
+  })
+  if (packagedWriting) writingGuard = writingTransport(endpoint.baseUrl, directory)
   await writeFile(process.env.NOVEL_DIRECTOR_API_REGISTRY, JSON.stringify({ version: 1, apis: recovery?.registry ?? {} }))
   const api = await loadApi()
   const userDataPath = packaged ? join(directory, 'appdata', 'Novel Director') : join(directory, 'profile')
@@ -390,7 +414,8 @@ try {
   if (packaged) {
     assert(!existsSync(storagePath))
     packagedQa = await openPackagedAgentJourney({ unpacked, profile: userDataPath, storagePath,
-      registryPath: process.env.NOVEL_DIRECTOR_API_REGISTRY, fixtureEnv: recovery?.fixtureEnv, log })
+      registryPath: process.env.NOVEL_DIRECTOR_API_REGISTRY, fixtureEnv: writingGuard?.env ?? recovery?.fixtureEnv, log })
+    writingGuard?.verify(0)
     storage = api.createExistingLibraryStorage?.(storagePath) ?? new api.SqliteStorageService(storagePath)
     const empty = await storage.loadSnapshot()
     assert.equal(empty.data.projects.length, 0)
@@ -406,6 +431,7 @@ try {
   const call = async (name, args = {}) => {
     const input = name === 'listAvailableChannels' ? {} : { storagePath, userDataPath, ...args }
     log('tool', { name, projectId: args.projectId, jobId: args.jobId, operationId: args.operationId })
+    if (packagedWriting) writingTool = name
     const result = packagedQa ? await packagedQa.call(name, input)
       : await api.AgentToolService.callTool({ name: `agent.${name}`, arguments: input })
     metrics.toolCalls += 1
@@ -428,6 +454,7 @@ try {
   }
   const bookGrant = library?.grant ?? (bookCreative ? await openBookWithOneGrant({ call, authority, storagePath, otherProjectId: projectId, snapshot }) : null)
   if (bookGrant) projectId = library?.projectId ?? bookGrant.projectId
+  if (customWriting && bookGrant) await seedWritingCanon(call, projectId, bookGrant.id)
 
   const queued = await call('continueAgentRun', {
     projectId,
@@ -469,6 +496,7 @@ try {
   let dispatchedFourth
   let relatedCandidateId
   for (let chapterOrder = 1; chapterOrder <= 5; chapterOrder++) {
+    writingPhase = 'chapter_' + chapterOrder
     const beforeTask = await snapshot()
     assert.equal(beforeTask.data.chapterCommitBundles.length, chapterOrder - 1, 'The previous chapter must commit before preparing the next one.')
     assert.equal(
@@ -541,43 +569,39 @@ try {
       call('retryChapterPipeline', { ...args, ...workItemMode })
     let pipeline
     if (customWriting && chapterOrder === 3) {
+      writingPhase = 'extend_initial'
       pipeline = await execute({ ...taskApplied.data.nextExecution.arguments,
-        writingInput: { mode: 'extend', parts: [{ text: 'FIXTURE_EXTEND：不写全知视角。' }] } })
+        writingInput: { mode: 'extend', parts: [{ text: extendDirective }] } })
     } else if (customWriting && chapterOrder === 4) {
       const item = (await execute({ ...taskApplied.data.nextExecution.arguments, stopAfterStep: 'build_prompt' })).data.workItem
       const { revision } = await snapshot()
       const callsBefore = mockRequests.length
-      const compact = (await call('previewChapterWritingRequest', item.previewModelInput.arguments)).data
-      assert.equal(compact.messages, undefined)
-      assert(compact.references.some(r => r.ref === 'plan'))
-      const writingInput = { mode: 'compose', voice: 'FIXTURE_CUSTOM_PROSE_VOICE', parts: [
-        { text: '从屋内听见的第一声开始，不交代观察者的心理。' }, { ref: 'plan' }] }
-      const preview = (await call('previewChapterWritingRequest', { ...item.previewModelInput.arguments,
-        writingInput, detail: 'full', readRefs: ['task'] })).data
-      assert.deepEqual(preview.materials.map(r => r.ref), ['task'])
-      assert.equal(preview.mode, 'compose')
-      assert(preview.inputTokenEstimate > 0 && preview.defaultTokenEstimate > 0)
-      assert(preview.references.some(r => r.ref.startsWith('block:') && r.pinned && r.included), 'Expected individually selectable blocks.')
-      assert(preview.messages[1].content.includes('DIRECTOR_CHAPTER_4_TASK'))
+      const { writingInput, preview, proof } = await previewWritingOrder(call, item, taskFixture(chapterOrder), Boolean(bookGrant))
       const args = { ...preview.nextAction.arguments, writingInput }
-      await assert.rejects(call('generateChapterDraftFromHandoff', { ...args, expectedRequestHash: 'obsolete-hash' }), /未调用模型|已改变/)
-      assert.equal(mockRequests.length, callsBefore)
+      await assert.rejects(call('generateChapterDraftFromHandoff', { ...args, expectedRequestHash: proof.controlRequestHash }), /未调用模型|已改变/)
+      const previewAndStaleDispatchModelCalls = mockRequests.length - callsBefore
+      assert.equal(previewAndStaleDispatchModelCalls, 0)
       assert.equal((await snapshot()).revision, revision)
-      const hold = { started: Promise.withResolvers(), release: Promise.withResolvers() }
-      holdNextCustomProse = hold
-      const dispatch = call('generateChapterDraftFromHandoff', args)
-      try {
-        await Promise.race([hold.started.promise, dispatch.then(() => { throw new Error('Expected the local prose request.') })])
-        const busy = (await call('generateChapterDraftFromHandoff', args)).data
-        assert.equal(busy.alreadyRunning, true)
-        assert.equal(busy.workItem.state, 'running')
-      } finally { hold.release.resolve(); pipeline = await dispatch }
+      if (packagedWriting) {
+        // The shipped stdio client has one outstanding request; replay is checked after its reply.
+        pipeline = await call('generateChapterDraftFromHandoff', args)
+      } else {
+        const hold = { started: Promise.withResolvers(), release: Promise.withResolvers() }
+        holdNextCustomProse = hold
+        const dispatch = call('generateChapterDraftFromHandoff', args)
+        try {
+          await Promise.race([hold.started.promise, dispatch.then(() => { throw new Error('Expected the local prose request.') })])
+          const busy = (await call('generateChapterDraftFromHandoff', args)).data
+          assert.equal(busy.alreadyRunning, true)
+          assert.equal(busy.workItem.state, 'running')
+        } finally { hold.release.resolve(); pipeline = await dispatch }
+      }
       const written = pipeline.data.workItem
       assert.equal(written.state, 'review_draft', JSON.stringify(written.job))
       dispatchedFourth = { args, draftId: written.draft.id }
-      assert.equal(written.draft.writingRequest.requestHash, preview.requestHash)
-      const marked = mockRequests.filter(req => req.prompt.includes('FIXTURE_CUSTOM_PROSE_VOICE'))
-      assert.deepEqual(marked.map(r => r.prompt), [preview.messages.map(m => m.content).join('\n')], 'Only the prose model receives the previewed input.')
+      const marked = mockRequests.filter(req => req.prompt.includes(proseVoice))
+      writingProof = { ...proof, ...verifyWritingWire(preview, marked, written.draft.writingRequest.requestHash, api.draftContentHash),
+        previewAndStaleDispatchModelCalls }
       const after = await snapshot()
       const callCount = mockRequests.length
       assert.equal(after.data.chapterCommitBundles.length, 3)
@@ -585,7 +609,8 @@ try {
       assert.equal(replay.draft.id, written.draft.id)
       await assert.rejects(call('generateChapterDraftFromHandoff', { ...args, writingInput: { ...writingInput, voice: '改了的输入' } }), /不同的写作请求/)
       assert.equal((await snapshot()).revision, after.revision)
-      assert.equal(mockRequests.length, callCount)
+      writingProof.draftReplayModelCalls = mockRequests.length - callCount
+      assert.equal(writingProof.draftReplayModelCalls, 0)
       console.log('第四章正文输入估算（默认 / 编排）：', preview.defaultTokenEstimate, '/', preview.inputTokenEstimate)
     } else if (nativeProse && chapterOrder === 4) {
       const paused = await execute({ ...taskApplied.data.nextExecution.arguments, stopAfterStep: 'build_prompt' })
@@ -620,6 +645,7 @@ try {
         assert.equal(reopened.nextAction.arguments.jobId, taskApplied.data.job.id)
         resume = reopened.nextAction
       }
+      if (customWriting) writingPhase = 'extend_resume'
       pipeline = await execute(resume?.arguments)
       if (!useWorkItems) assert.equal(pipeline.data.resumedFromStep, 'generate_chapter_draft')
       events.push('resume:3')
@@ -654,10 +680,20 @@ try {
       assert.equal(reviewItem.draft.writingRequest.mode, chapterOrder === 3 ? 'extend' : 'compose')
       assert.equal(draftRead.data.metadata.writingRequest.requestHash, reviewItem.draft.writingRequest.requestHash)
       assert.equal(draftRead.data.writingInput, undefined)
+      const beforeRead = mockRequests.length
       const copied = (await call('getDraftText', reviewItem.draft.readWritingInput.arguments)).data
       assert.equal(copied.writingInputAvailable, true)
       assert.equal(copied.writingInput.mode, reviewItem.draft.writingRequest.mode)
+      if (chapterOrder === 4) assert.deepEqual(copied.writingInput, dispatchedFourth.args.writingInput)
       if (chapterOrder === 3) {
+        assert.deepEqual(copied.writingInput, { mode: 'extend', parts: [{ text: extendDirective }] })
+        if (packagedWriting) {
+          const diagnostics = await call('getRunDiagnostics', { jobId: taskApplied.data.job.id })
+          extendReadback = { explicitDraftInputContainsDirective: true,
+            compactDiagnosticsContainsDirective: JSON.stringify(diagnostics.data).includes(extendDirective),
+            modelCallsForBothReads: mockRequests.length - beforeRead }
+          assert.equal(extendReadback.modelCallsForBothReads, 0)
+        }
         const calls = mockRequests.filter(r => r.prompt.includes('FIXTURE_EXTEND'))
         assert(calls.length >= 2 && calls.every(r => r.prompt.includes('You are drafting a novel chapter')), 'Retry must retain the directives only on prose calls.')
       }
@@ -682,7 +718,7 @@ try {
       assert.deepEqual(reviewItem.review.reports.find(report => report.kind === 'quality_gate'), { kind: 'quality_gate', reportId: quality.id })
     }
     let consistencyId
-    if (recoveryJourney) {
+    if (recoveryJourney || (customWriting && chapterOrder === 4)) {
       for (const kind of ['consistency', 'quality_gate']) {
         const selected = reviewItem.review.reports.find(report => report.kind === kind)
         assert(selected, 'Missing chapter report: ' + kind)
@@ -696,6 +732,17 @@ try {
     }
     const summaryCandidate = settlement && current.data.memoryUpdateCandidates.find(c => c.type === 'chapter_review' && c.sourceDraftId === draftId)
     if (settlement) assert.ok(summaryCandidate, 'The director chose the review summary from this draft.')
+    if (packagedWriting && chapterOrder === 4) {
+      const before = mockRequests.length
+      const otherGate = current.data.qualityGateReports.find(r => r.draftId !== draftId)
+      assert(otherGate)
+      await assert.rejects(call('previewChapterAcceptance', { ...reviewItem.acceptance.preview.arguments,
+        expectedQualityGateReportId: otherGate.id, operationId: 'qa-writing-wrong-gate', reason: '不能用另一章的门禁报告采纳本稿。' }),
+      { code: 'DRAFT_REPORT_CHANGED' })
+      assert.equal((await snapshot()).revision, current.revision)
+      assert.equal(mockRequests.length, before)
+      writingProof.wrongGateRejected = 'DRAFT_REPORT_CHANGED'
+    }
     const acceptancePreview = await call(settlement ? 'previewChapterSettlement' : 'previewChapterAcceptance', {
       ...(useWorkItems ? reviewItem.acceptance.preview.arguments : {
         projectId, agentRunId, jobId: taskApplied.data.job.id, draftId, mode: 'reviewed'
@@ -717,12 +764,21 @@ try {
     const committed = await snapshot()
     assert.equal(committed.data.chapterCommitBundles.length, chapterOrder)
     if (customWriting && chapterOrder === 4) {
+      const bundle = committed.data.chapterCommitBundles.find(row => row.commitId === accepted.data.commitId)
+      assert.equal(bundle.generatedDraftId, draftId)
+      assert.equal(bundle.qualityGateReportId, quality.id)
+      assert.equal(bundle.consistencyReviewReportId, consistencyId)
+      assert.equal(bundle.acceptanceReview.mode, 'reviewed')
+      assert.equal(api.draftContentHash(bundle.chapter.body), reviewItem.draft.draftContentHash)
+      Object.assign(writingProof, { draftId, draftContentHash: reviewItem.draft.draftContentHash, qualityReportId: quality.id,
+        consistencyReportId: consistencyId, qualityGatePassed: quality.pass, acceptanceMode: bundle.acceptanceReview.mode, commitId: bundle.commitId })
       const callsBefore = mockRequests.length
       const late = (await call('generateChapterDraftFromHandoff', dispatchedFourth.args)).data
       assert.equal(late.draftId, dispatchedFourth.draftId)
       assert.equal(late.workItem.chapterOrder, 5)
       assert.equal((await snapshot()).revision, committed.revision)
-      assert.equal(mockRequests.length, callsBefore)
+      writingProof.committedReplayModelCalls = mockRequests.length - callsBefore
+      assert.equal(writingProof.committedReplayModelCalls, 0)
     }
     if (settlement) {
       assert.equal(committed.data.chapters.find(c => c.id === accepted.data.chapterId).title, `定名：纸条之${chapterOrder}`)
@@ -798,9 +854,10 @@ try {
     assert.equal(legacy.data.items[0].sourceStatus, 'unverified')
     assert.notEqual(legacy.data.authorization, 'stale_source')
   }
+  writingPhase = 'after_chapters'
   const journeyMockCalls = mockRequests.length
   assert.equal(journeyMockCalls - reReviewCalls, recovery ? 21 : nativeProse ? 20 : 21)
-  if (!priorityFixes && !bookCreative) assert.equal(metrics.toolCalls, customWriting ? 40 : nativeProse ? 34 : useWorkItems ? 32 : 47)
+  if (!priorityFixes && !bookCreative) assert.equal(metrics.toolCalls, customWriting ? 43 : nativeProse ? 34 : useWorkItems ? 32 : 47)
   const mcpReconnectChecks = useWorkItems && !packaged
     ? await validateChapterWorkItemReconnect({ api, directory, projectId, data: reconnectProbe, agentRunId }) : 0
   assert(!mockRequests.slice(journeyMockCalls).some(request => request.prompt.includes('You are drafting a novel chapter') ||
@@ -851,6 +908,18 @@ try {
     humanUpdateObservedByChapter: 3,
     sequentialFormalCommits: true
   }
+  if (packagedWriting) {
+    writingGuard.verify(mockRequests.length)
+    assert.equal(summary.packagedEvidence.asarSha256, writingArchiveHash)
+    const extend = verifyWritingPosts(wirePosts, mockRequests.length, journeyMockCalls, proseFixture(3, true).length, proseFixture(3).length)
+    writingSummary = { ok: true, mode: 'packaged_writing_input', authorization: summary.mode,
+      qaRevision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim(),
+      ...summary.packagedEvidence, pipelineEntry: summary.pipelineEntry, storage: summary.storage,
+      model: 'credential-free loopback HTTP', capturedModelCalls: mockRequests.length, chapterJourneyModelCalls: journeyMockCalls,
+      nonFixtureModelCalls: 0, paidModelCalls: 0, extend: { ...extend, readback: extendReadback },
+      compose: { chapter: 4, ...writingProof, capturedProseCalls: wirePosts.filter(p => p.hasCompose).length },
+      chaptersCommitted: summary.chaptersCommitted }
+  }
   log('checks-passed', summary)
   if (recovery && packagedQa) {
     releaseSummary = { version: summary.packagedEvidence.version, asarSha256: summary.packagedEvidence.asarSha256,
@@ -884,6 +953,14 @@ try {
   if (!child || child.startsWith('..') || isAbsolute(child)) throw new Error('Refusing to clean outside the isolated fixture root.')
   await rm(directory, { recursive: true, force: true, maxRetries: 6 })
   log('cleanup-complete', {})
+  if (writingSummary) {
+    const path = directory + '.writing-input.json'
+    assert.deepEqual(writingCleanup, { mcpExitCode: 0, desktopExitCode: 0, remainingProcesses: 0 })
+    assert(!existsSync(directory))
+    await writeFile(path, JSON.stringify({ ...writingSummary, cleanup: { ...writingCleanup, tempLibraryRemoved: true } },
+      null, 2) + '\n', { flag: 'wx' })
+    console.log('WRITING_INPUT_EVIDENCE', path)
+  }
   if (releaseSummary) {
     const path = directory + '.summary.json'
     await writeFile(path, JSON.stringify({ ...releaseSummary, cleanExit: true, mcpExitCode: 0, desktopExitCode: 0, remainingProcesses: 0 }, null, 2) + '\n', { flag: 'wx' })

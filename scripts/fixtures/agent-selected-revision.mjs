@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import Database from 'better-sqlite3'
-import { build } from 'esbuild'
 import { mockAgentEndpoint } from '../utils/packaged-agent-journey.mjs'
 import { repoRoot } from '../utils/repo-root.mjs'
 import { at, body as sampleBody, replies } from './chapter-api-tokens.mjs'
@@ -40,12 +38,12 @@ export const frozenRevisionModel = 'fixture-frozen-draft-revision'
 const projectId = 'book', chapterId = 'chapter', agentRunId = 'run'
 const time = { createdAt: at, updatedAt: at }
 
-function seed(api, baseUrl, { offline, draft }) {
+export function revisionFixtureData(baseUrl, { offline, draft } = {}) {
   const settings = { apiProvider: offline ? 'openai' : 'local', baseUrl, modelName: 'fixture-unused-base',
     hasApiKey: false, apiKey: '', requestTimeoutMs: 5000, retryEnabled: false, maxRetries: 0,
     pipelineModelRoles: { revision: { modelName: revisionModel }, reviewer: { modelName: reviewerModel } } }
   const official = draft ? '这是已发表的另一份正文，修草稿时不能覆盖。' : source
-  return api.normalizeAppData({
+  return {
     settings, projects: [{ id: projectId, name: '交接簿', ...time }],
     chapters: [{ id: chapterId, projectId, order: 1, title: '交接栏', body: official, ...time },
       { id: 'other', projectId, order: 4, title: '另一章', body: far[3], ...time }],
@@ -58,7 +56,7 @@ function seed(api, baseUrl, { offline, draft }) {
     agentRuns: [{ id: agentRunId, projectId, mode: 'single_chapter', safetyMode: 'conservative', status: 'running',
       goal: '核对两处改文', targetChapterOrders: [1], createdJobIds: draft ? ['job'] : [], createdDraftIds: draft ? ['draft'] : [],
       createdCommitIds: [], pendingHumanReviewItemIds: [], decisions: [], startedAt: at, updatedAt: at, schemaVersion: 1 }]
-  })
+  }
 }
 
 function completion(value) {
@@ -69,6 +67,8 @@ function completion(value) {
 
 export async function withRevisionLab(run) {
   assert(!process.versions.electron, 'Use Node with a matching native better-sqlite3 binding.')
+  const { default: Database } = await import('better-sqlite3')
+  const { build } = await import('esbuild')
   const parent = join(repoRoot, 'tmp')
   await mkdir(parent, { recursive: true })
   const dir = await mkdtemp(join(parent, 'selected-revision-'))
@@ -117,7 +117,7 @@ export async function withRevisionLab(run) {
           const storage = new api.SqliteStorageService(storagePath)
           try { return await fn(storage) } finally { storage.close() }
         }
-        await withStorage(s => s.save(seed(api, endpoint.baseUrl, options)))
+        await withStorage(s => s.save(api.normalizeAppData(revisionFixtureData(endpoint.baseUrl, options))))
         const snapshot = () => api.loadSqliteSnapshotReadonly(storagePath)
         const edit = async fn => {
           const { data, revision } = await snapshot()
