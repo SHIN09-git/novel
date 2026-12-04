@@ -48,7 +48,7 @@ jobs:
         run: npm.cmd run dist:win
       - name: Retain candidate Setup and build records
         if: matrix.route == 'clean'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.SETUP_ARTIFACT }}
           path: |
@@ -106,7 +106,7 @@ jobs:
           $env:RESULT | Set-Content (Join-Path $env:RUNNER_TEMP 's2-evidence/job-result.txt')
       - name: Retain qualification evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: s2-${{ matrix.route }}-report-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/s2-evidence/
