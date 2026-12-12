@@ -176,6 +176,8 @@ const tests = [
   ['validate-agent-authorization-ui.mjs'],
   ['validate-agent-project-grant-workflow.mjs'],
   ['validate-agent-director-journey.mjs'],
+  ['validate-chapter-context-directory.mjs'],
+  ['validate-agent-director-journey.mjs', '--context-directory'],
   ['validate-agent-director-journey.mjs', '--work-items'],
   ['validate-agent-writing-requests.mjs'],
   ['validate-agent-director-journey.mjs', '--writing-input', '--sqlite'],

@@ -3,7 +3,8 @@ import {
   buildAuthoritativeOpeningPlan,
   guardOpeningChapterPlanForDraft
 } from '../../../../../services/OpeningChapterPlanGuardService'
-import { appendGenerationRunTraceAiCall } from '../../../utils/runTrace'
+import { chapterDirectory, recordSelection, selectionBinding } from '../../../../../services/ai/chapterContextDirectory'
+import { appendGenerationRunTraceAiCall, upsertGenerationRunTrace } from '../../../utils/runTrace'
 import {
   assertChapterTaskPresentInPrompt,
   constrainedSnapshotTask,
@@ -47,7 +48,9 @@ export async function runGenerateChapterPlanStep(ctx: PipelineStepHandlerContext
   }
 
   const aiService = await env.getAiService('planner')
+  const directory = chapterDirectory(job, state.context, state.working.generationRunTraces.find(t => t.jobId === job.id))
   const result = await aiService.generateChapterPlan(state.context, {
+    directory,
     mode: options.pipelineMode,
     targetChapterOrder: options.targetChapterOrder,
     estimatedWordCount: options.estimatedWordCount,
@@ -68,6 +71,11 @@ export async function runGenerateChapterPlanStep(ctx: PipelineStepHandlerContext
     generatedPlan: result.data,
     targetChapterOrder: options.targetChapterOrder,
     chapterTaskSnapshot: job.chapterTaskSnapshot
+  })
+  state.working = upsertGenerationRunTrace(state.working, job, {
+    contextSelection: directory && result.ok && result.usedAI
+      ? recordSelection(directory, result.optionalContextRefs, selectionBinding(job, state.plan, chapterTask))
+      : undefined
   })
   state.working = env.updateStepInData(state.working, step.id, {
     status: 'completed',

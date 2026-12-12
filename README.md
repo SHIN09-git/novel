@@ -1,5 +1,16 @@
 # Novel Director
 
+## 模型按目录选材 · 实验分支
+
+|选择版本|续写时如何传递资料|下载源码|
+|---|---|---|
+|[原版 main](https://github.com/SHIN09-git/novel/tree/main)|沿用工作台原有的上下文组装流程|[原版 ZIP](https://github.com/SHIN09-git/novel/archive/refs/heads/main.zip)|
+|[模型按目录选材](https://github.com/SHIN09-git/novel/tree/feature/model-context-selection)|规划模型从回顾、阶段摘要和时间线目录中选取起草要看的原文|[选材版 ZIP](https://github.com/SHIN09-git/novel/archive/refs/heads/feature/model-context-selection.zip)|
+
+当前分支已启用选材。作者的章节任务、硬设定、角色状态和伏笔限制始终沿用工作台的保护。**下方预发布安装包仍是原版**，试用选材版请按[启动、核对和切回说明](docs/MODEL_CONTEXT_SELECTION.md)运行源码。用量和写作质量仍需实测。
+
+[Context Diet 研究与数据](https://github.com/SHIN09-git/Context-Diet) · [查看与原版的差异](https://github.com/SHIN09-git/novel/compare/main...feature/model-context-selection)
+
 ## 简体中文
 
 Novel Director 是一个实验性的、本地优先的 AI 长篇小说工作台。它是面向长篇创作的“小说导演台”：管理项目圣经、章节连续性、角色状态账本、伏笔调度、Prompt 上下文、生成追踪、质量门禁和修订流程。

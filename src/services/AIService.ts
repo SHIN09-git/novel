@@ -7,12 +7,10 @@ import type {
   ChapterDraftResult,
   ChapterPlan,
   ChapterReviewDraft,
-  ChapterTask,
   ConsistencyReviewData,
   Foreshadowing,
   ForeshadowingExtractionResult,
   NextChapterSuggestions,
-  PipelineMode,
   PostDraftAnalysisResult,
   QualityGateReviewScope,
   QualityGateIssue,
@@ -69,8 +67,8 @@ export class AIService {
 
   generateChapterPlan(
     context: string,
-    options: { mode: PipelineMode; targetChapterOrder: number; estimatedWordCount: string; readerEmotionTarget: string; chapterTask: ChapterTask }
-  ): Promise<AIResult<ChapterPlan>> {
+    options: import('./ai/GenerationPipelineAI').PlanPromptOptions
+  ) {
     return this.generationPipelineAI.generateChapterPlan(context, options)
   }
 

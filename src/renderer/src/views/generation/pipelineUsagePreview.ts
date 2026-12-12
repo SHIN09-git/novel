@@ -1,5 +1,6 @@
 import type { AppData, ChapterGenerationJob, ChapterGenerationStep, ChapterPlan, PipelineAIRole, Project } from '../../../../shared/types'
 import { chapterDraftMessages, chapterPlanMessages } from '../../../../services/ai/GenerationPipelineAI'
+import { chapterDirectory, draftContext } from '../../../../services/ai/chapterContextDirectory'
 import { composeChapterWritingRequest } from '../../../../services/ai/chapterWritingRequest'
 import { buildAuthoritativeOpeningPlan, guardOpeningChapterPlanForDraft } from '../../../../services/OpeningChapterPlanGuardService'
 import { enforceOpeningChapterSnapshotPolicy } from '../../../../services/OpeningChapterSnapshotPolicy'
@@ -40,7 +41,8 @@ export function pipelineUsagePreview(data: AppData, project: Project, storedJob:
   const chapterTask = pipelineChapterTask(project, options, guide, job.chapterTaskSnapshot)
   const promptOptions = { ...options, mode: options.pipelineMode, chapterTask, authoritativeChapterTask: Boolean(job.chapterTaskSnapshot) }
   const draftMessages = (plan: ChapterPlan, context: string) => {
-    const base = chapterDraftMessages(plan, context, promptOptions)
+    const trace = data.generationRunTraces.find(t => t.jobId === job.id)
+    const base = chapterDraftMessages(plan, draftContext(job, context, trace, plan, chapterTask).text, promptOptions)
     if (!job.writingRequest) return base
     return composeChapterWritingRequest({ base, plan, task: chapterTask, context, contextSource: job.contextSource,
       order: data.generationRunTraces.find(t => t.jobId === job.id)?.promptBlockOrder ?? [] }, job.writingRequest.input).messages
@@ -73,7 +75,9 @@ export function pipelineUsagePreview(data: AppData, project: Project, storedJob:
           inputSnapshot: '', output: '', errorMessage: '', createdAt: job.createdAt, updatedAt: job.updatedAt }
         builders[i]({ job, step, options, snapshot, activeStoryDirectionGuide: guide, storyDirectionTracePatch: {}, env, state })
       }
-      if (state.context.trim()) messages = chapterPlanMessages(state.context, promptOptions)
+      if (state.context.trim()) messages = chapterPlanMessages(state.context, {
+        ...promptOptions, directory: chapterDirectory(job, state.context, state.working.generationRunTraces.find(t => t.jobId === job.id))
+      })
     } else if (from === 'generate_chapter_draft' && state.plan && state.context.trim() && !recovering) {
       const plan = guardOpeningChapterPlanForDraft({ generatedPlan: state.plan, targetChapterOrder: options.targetChapterOrder,
         chapterTaskSnapshot: job.chapterTaskSnapshot })

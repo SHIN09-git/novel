@@ -141,6 +141,7 @@ export interface GenerationRunTrace {
   forcedContextBlocks: ForcedContextBlock[]
   compressionRecords: ContextCompressionRecord[]
   promptBlockOrder: PromptBlockOrderItem[]
+  contextSelection?: import('../chapterContextSelection').ChapterContextSelection
   finalPromptTokenEstimate: number
   promptCompositionMetrics: PromptCompositionMetrics | null
   promptLintWarnings: string[]

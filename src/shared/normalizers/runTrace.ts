@@ -1,3 +1,4 @@
+import { readContextSelection } from '../chapterContextSelection'
 import type {
   AppData,
   AppSettings,
@@ -395,6 +396,7 @@ export function normalizeGenerationRunTrace(value: GenerationRunTrace | Record<s
     forcedContextBlocks: normalizeForcedContextBlocks(trace.forcedContextBlocks),
     compressionRecords: normalizeContextCompressionRecords(trace.compressionRecords),
     promptBlockOrder: normalizePromptBlockOrder(trace.promptBlockOrder),
+    contextSelection: readContextSelection(trace.contextSelection),
     finalPromptTokenEstimate: finiteNonNegative(trace.finalPromptTokenEstimate),
     promptCompositionMetrics: normalizePromptCompositionMetrics(
       trace.promptCompositionMetrics,

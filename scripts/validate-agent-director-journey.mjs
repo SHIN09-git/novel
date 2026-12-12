@@ -23,6 +23,7 @@ const libraryManagement = process.argv.includes('--library-management')
 const bookCreative = libraryManagement || process.argv.includes('--book-creative')
 const nativeProse = process.argv.includes('--agent-prose')
 const customWriting = process.argv.includes('--writing-input')
+const directoryMode = process.argv.includes('--context-directory')
 const settlement = process.argv.includes('--chapter-settlement')
 const useWorkItems = priorityFixes || bookCreative || nativeProse || customWriting || settlement || process.argv.includes('--work-items')
 const useSqlite = process.argv.includes('--sqlite')
@@ -205,7 +206,12 @@ function qualityFixture() {
 
 function mockPayload(prompt) {
   const chapterOrder = chapterFromPrompt(prompt)
-  if (prompt.includes('You are planning the target chapter')) return planFixture(chapterOrder)
+  if (prompt.includes('You are planning the target chapter')) {
+    const plan = planFixture(chapterOrder)
+    if (directoryMode && prompt.includes('optionalContextRefs'))
+      plan.optionalContextRefs = ({ 2: [], 3: ['recent-chapters:1'], 4: ['*'], 5: ['unknown'] })[chapterOrder]
+    return plan
+  }
   if (prompt.includes('You are drafting a novel chapter') || prompt.includes('请根据下方唯一的 ChapterTask 写出完整的小说第一章') ||
       prompt.includes('FIXTURE_CUSTOM_PROSE_VOICE')) {
     return { title: `Mock Chapter ${chapterOrder}`, body: proseFixture(chapterOrder, pauseDraftChapter === chapterOrder) }
@@ -773,6 +779,30 @@ try {
   ])
 
   const final = await snapshot()
+  if (directoryMode) {
+    const traces = final.data.generationRunTraces
+    assert.equal(traces.find(t => t.targetChapterOrder === 1).contextSelection, undefined)
+    assert.equal(mockRequests.filter(r => r.prompt.includes('optionalContextRefs')).length, 4)
+    for (const n of [2, 3, 4, 5]) {
+      const choice = traces.find(t => t.targetChapterOrder === n).contextSelection
+      const prompts = mockRequests.filter(r => r.chapterOrder === n).map(r => r.prompt)
+      const plans = prompts.filter(p => p.includes('You are planning the target chapter'))
+      const drafts = prompts.filter(p => p.includes('You are drafting a novel chapter'))
+      assert.equal(plans.length, 1)
+      assert.match(plans[0], /recent-chapters:1 \[\d+\]/)
+      assert.equal(choice.mode, n === 5 ? 'fallback' : n === 4 ? 'all' : 'select')
+      assert.deepEqual(choice.draft.omitted, n === 2 ? ['recent-chapters:1'] : n === 3 ? ['recent-chapters:2'] : [])
+      assert.equal(choice.draft.sentChars < choice.draft.originalChars, n < 4)
+      assert.equal(drafts.length, n === 3 ? 3 : 1)
+      for (const prompt of drafts) {
+        assert.doesNotMatch(prompt, /optionalContextRefs|recent-chapters:/)
+        assert.match(prompt, /上一章结尾衔接 Bridge/)
+        assert.match(prompt, /当前角色硬状态/)
+        const recap = prompt.split('## 9. 最近章节详细回顾\n')[1]?.split('\n## ')[0] ?? ''
+        assert.equal((recap.match(/^### /gm) ?? []).length, n === 2 ? 0 : n === 3 ? 1 : choice.entries.length)
+      }
+    }
+  }
   assert.equal(final.data.chapters.filter((chapter) => chapter.projectId === projectId).length, 5)
   assert.equal(final.data.chapterCommitBundles.length, 5)
   if (recoveryJourney) {

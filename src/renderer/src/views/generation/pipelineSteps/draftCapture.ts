@@ -7,6 +7,7 @@ import { draftContentHash } from '../../../../../services/DraftDiagnosticBinding
 import { isTruncatedFinishReason } from '../../../../../services/ai/responseNormalizers/chapter'
 import { TokenEstimator } from '../../../../../services/TokenEstimator'
 import { chapterDraftMessages, type DraftPromptOptions } from '../../../../../services/ai/GenerationPipelineAI'
+import { draftContext } from '../../../../../services/ai/chapterContextDirectory'
 import { composeChapterWritingRequest, writingInputFingerprint } from '../../../../../services/ai/chapterWritingRequest'
 import { newId, now } from '../../../utils/format'
 import { appendGenerationRunTraceAiCall, upsertGenerationRunTrace } from '../../../utils/runTrace'
@@ -31,8 +32,11 @@ export function checkpointForDraft(draft: GeneratedChapterDraft, inputHash: stri
 
 export function draftInputHash(ctx: PipelineStepHandlerContext, chapterTask: ChapterTask, includeWritingRequest = true): string {
   const { options, state } = ctx
+  const trace = state.working.generationRunTraces.find(t => t.jobId === ctx.job.id)
+  const projected = state.plan && draftContext(ctx.job, state.context, trace, state.plan, chapterTask)
   return draftContentHash(JSON.stringify([state.plan, state.context, chapterTask, options.targetChapterOrder,
     options.pipelineMode, options.estimatedWordCount, options.readerEmotionTarget,
+    ...(projected && projected.text !== state.context ? [projected.text] : []),
     ...(includeWritingRequest && ctx.job.writingRequest ? [ctx.job.writingRequest] : [])]))
 }
 
@@ -72,6 +76,13 @@ export async function captureReviewableDraft(
     estimatedWordCount: options.estimatedWordCount, readerEmotionTarget: options.readerEmotionTarget,
     chapterTask, authoritativeChapterTask: Boolean(job.chapterTaskSnapshot) }
   const writing = job.writingRequest
+  const trace = state.working.generationRunTraces.find(t => t.jobId === job.id)
+  const projected = draftContext(job, state.context, trace, plan, chapterTask)
+  if (projected.receipt && trace?.contextSelection) {
+    state.working = upsertGenerationRunTrace(state.working, job, {
+      contextSelection: { ...trace.contextSelection, draft: projected.receipt }
+    })
+  }
   const render = (opts: DraftPromptOptions) => composeChapterWritingRequest({
     base: chapterDraftMessages(plan, state.context, opts), plan, task: chapterTask, context: state.context,
     contextSource: job.contextSource, order: state.working.generationRunTraces.find(t => t.jobId === job.id)?.promptBlockOrder ?? []
@@ -81,7 +92,7 @@ export async function captureReviewableDraft(
       writing.handoff.inputHash !== draftInputHash(ctx, chapterTask, false)))
     throw new Error('写作依据已变化，未调用正文模型。请重新准备交接单。')
   const generate = (opts: DraftPromptOptions, composed = writing ? render(opts) : undefined) =>
-    ai.generateChapterDraft(plan, state.context, composed ? { ...opts, writingMessages: composed.messages } : opts)
+    ai.generateChapterDraft(plan, projected.text, composed ? { ...opts, writingMessages: composed.messages } : opts)
   function takeResponse(result: AIResult<ChapterDraftResult>): ChapterDraftResult {
     const truncated = isTruncatedFinishReason(result.finishReason) || isTruncatedFinishReason(result.telemetry?.finishReason ?? undefined)
     const envelopeError = !truncated && result.ok ? getChapterDraftEnvelopeError(result.rawText) : null
