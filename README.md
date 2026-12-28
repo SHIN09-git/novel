@@ -6,7 +6,7 @@ Novel Director 是一个实验性的、本地优先的 AI 长篇小说工作台�
 
 当前预发布版为 [`0.1.6-preview.24「点墨」`](https://github.com/SHIN09-git/novel/releases/tag/v0.1.6-preview.24)。使用真实稿件前请备份。已安装的旧版不会随源码更新，请下载新版安装包升级。
 
-第一次使用请看 [新手教程](./docs/BEGINNER_TUTORIAL.md) 或 [快速开始](./QUICKSTART.md)。Codex 接入、单书创作权与全库管理权见 [Agent 授权指南](./docs/AGENT_PROJECT_AUTHORIZATION.md)。
+第一次使用请看 [新手教程](./docs/BEGINNER_TUTORIAL.md) 或 [快速开始](./QUICKSTART.md)。Codex 接入、单书创作权与全库管理权见 [Codex 接入与授权](#codex-接入与授权)。
 
 版本变化见 [CHANGELOG](./CHANGELOG.md)，安装包位置见 [发行产物说明](./docs/RELEASE_ARTIFACTS.md)，后续工作见 [路线图](./ROADMAP.md)。2026-10-31 的重复计算与修订指令精简见 [性能记录](./docs/REDUNDANCY_PERFORMANCE.md)。
 
@@ -146,6 +146,21 @@ API Key 不应持久化到主 AppData JSON。桌面应用通过 Electron 安全�
 
 启用远程 AI 后，被选中的项目上下文和 prompt 内容会发送给你配置的供应商。请在使用真实稿件前阅读供应商的条款和隐私政策。
 
+### Codex 接入与授权
+
+使用源码版时，在仓库根目录运行 `npm.cmd run agent:setup:codex`，再用 `npm.cmd run agent:check:codex` 检查注册。重新打开一个 Codex 任务。**接入不等于授权。**
+
+| 你希望交给 Agent 的工作 | 在桌面版选择 |
+| --- | --- |
+| 只做指定动作或章节 | 打开作品，在 Agent 页的“项目授权”选择动作和章节范围 |
+| 负责现有的一本书 | 在同一面板点“授予全书创作权” |
+| 开一本新书并继续创作 | 在项目列表点“授权 Agent 开书” |
+| 管理这个书库中现有和以后的作品 | 在项目列表点“授予全库管理权” |
+
+可在原处撤回。开书后，在该书的“项目授权”撤回单书权限。撤回全库权限不会取消另授的单书权限，也不会回滚已经提交的修改。授权不随作品 JSON 迁移。核对成稿请看章节版本历史。
+
+查看本机工具：`npm.cmd run --silent agent -- help --tools`。查询单个接口：`npm.cmd run --silent agent -- help --name agent.createRevisionRequest`。
+
 ### 隐私和本地数据边界
 
 Novel Director 是本地优先工具。项目数据存储在你的机器上，通常位于 Electron `userData`，也可以在设置页选择自定义数据路径。
@@ -175,10 +190,6 @@ Novel Director 是本地优先工具。项目数据存储在你的机器上，�
 - [快速开始](./QUICKSTART.md)
 - [新手教程](./docs/BEGINNER_TUTORIAL.md)
 - [开源说明](./docs/OPEN_SOURCE_GUIDE.md)
-- [全盘优化施工计划](./docs/PRODUCT_OPTIMIZATION_MASTER_PLAN.md)
-- [AI 工作流与 Prompt 风险施工计划](./docs/AI_WORKFLOW_PROMPT_REPAIR_PLAN.md)
-- [AI 代理运行层施工计划](./docs/AGENT_RUNTIME_PLAN.md)
-- [Agent Tool API 与无界面单章生产](./docs/AGENT_TOOL_API.md)
 - [性能测量与本机基线](./docs/PERFORMANCE.md)
 - [创作请求的 token 用量与对照方法](./docs/API_TOKEN_ECONOMY.md)
 - [Novelty Audit 中文匹配边界](./docs/NOVELTY_AUDIT.md)
@@ -216,7 +227,7 @@ Novel Director is an experimental, local-first desktop workbench for managing AI
 
 The current prerelease is [`0.1.6-preview.24 · A Touch of Ink`](https://github.com/SHIN09-git/novel/releases/tag/v0.1.6-preview.24). Back up real manuscripts before use. To update an installed copy, download and run the new installer.
 
-Start with the [beginner tutorial](./docs/BEGINNER_TUTORIAL.md) or [quickstart](./QUICKSTART.md). Agent setup and project grants are in the [authorization guide](./docs/AGENT_PROJECT_AUTHORIZATION.md). See [CHANGELOG](./CHANGELOG.md), [release artifacts](./docs/RELEASE_ARTIFACTS.md) and [ROADMAP](./ROADMAP.md) for changes, binaries and next steps. The [2026-10-31 performance record](./docs/REDUNDANCY_PERFORMANCE.md) covers redundant computation and revision instructions.
+Start with the [beginner tutorial](./docs/BEGINNER_TUTORIAL.md) or [quickstart](./QUICKSTART.md). Agent setup and project grants are in the [Codex access](#codex-access). See [CHANGELOG](./CHANGELOG.md), [release artifacts](./docs/RELEASE_ARTIFACTS.md) and [ROADMAP](./ROADMAP.md) for changes, binaries and next steps. The [2026-10-31 performance record](./docs/REDUNDANCY_PERFORMANCE.md) covers redundant computation and revision instructions.
 
 ### Status
 
@@ -328,6 +339,14 @@ The API key is not intended to be persisted in the main AppData JSON. The deskto
 
 When AI generation is enabled, selected project context and prompt content may be sent to the configured provider. Review your provider's terms and privacy policy before using real manuscript data.
 
+### Codex access
+
+For a source checkout, run `npm run agent:setup:codex` at the repository root, check with `npm run agent:check:codex`, and open a new Codex task. Registration does not grant write access.
+
+In the desktop Agent panel, grant specific actions and chapters or a whole book. The project list also offers a single new book or the entire library, including future books. Revoke a grant where you issued it, or in the book after creation. Revoking library access leaves separate book grants and committed versions intact. Grants do not travel with exported JSON. Check chapter history to review the result.
+
+`npm run --silent agent -- help --tools` lists the installed tools. Use `help --name agent.createRevisionRequest` for a single schema.
+
 ### Privacy and Local Data Boundary
 
 Novel Director is local-first. Project data is stored on your machine, normally in Electron `userData`, unless you choose a custom data path in Settings.
@@ -357,15 +376,12 @@ The regression project sometimes appears as `Fog City Test Draft` / `《雾城�
 - [Quickstart](./QUICKSTART.md)
 - [Beginner tutorial](./docs/BEGINNER_TUTORIAL.md)
 - [Open source guide](./docs/OPEN_SOURCE_GUIDE.md)
-- [AI workflow and prompt repair plan](./docs/AI_WORKFLOW_PROMPT_REPAIR_PLAN.md)
-- [Agent Runtime implementation plan](./docs/AGENT_RUNTIME_PLAN.md)
 - [Performance measurement](./docs/PERFORMANCE.md)
 - [API token usage and comparison method](./docs/API_TOKEN_ECONOMY.md)
 - [Novelty Audit Chinese matching boundaries](./docs/NOVELTY_AUDIT.md)
 - [Pipeline diagnostic reliability](./docs/PIPELINE_RELIABILITY.md)
 - [Testing guide](./TESTING.md)
 - [Roadmap](./ROADMAP.md)
-- [Product optimization master plan](./docs/PRODUCT_OPTIMIZATION_MASTER_PLAN.md)
 - [Security policy](./SECURITY.md)
 - [Contributing guide](./CONTRIBUTING.md)
 - [Changelog](./CHANGELOG.md)

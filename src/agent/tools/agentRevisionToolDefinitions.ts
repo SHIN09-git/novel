@@ -39,7 +39,7 @@ export const AGENT_REVISION_TOOL_DEFINITIONS: AgentToolDefinition[] = [
       [...writeRequired, ...hashRequired, 'versionId', 'expectedVersionHash'])
   },
   {
-    name: 'agent.getRevisionReview', riskLevel: 'read', annotations: { readOnlyHint: true },
+    name: 'agent.getRevisionReview', riskLevel: 'read',
     description: 'Read a revision candidate review bound to the run and version. detail=full returns the saved quality and consistency reports.',
     inputSchema: schema({ agentRunId: string, versionId: string, reportId: string, detail: reading.detail }, ['agentRunId', 'versionId'])
   },
@@ -54,7 +54,7 @@ export const AGENT_REVISION_TOOL_DEFINITIONS: AgentToolDefinition[] = [
     inputSchema: schema({ ...reading, versionId: string }, ['versionId'])
   },
   {
-    name: 'agent.getRevisionSelectionDiff', riskLevel: 'read', annotations: { readOnlyHint: true },
+    name: 'agent.getRevisionSelectionDiff', riskLevel: 'read',
     description: 'Read changes for each strict selection: exact start, before, after and keep passages (secrets redacted). Returns selectionDiffHash for a decision; does not expand the surrounding chapter.',
     inputSchema: schema({ versionId: string, expectedVersionHash: string }, ['versionId'])
   },

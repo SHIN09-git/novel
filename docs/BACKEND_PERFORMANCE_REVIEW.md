@@ -2,13 +2,6 @@
 
 复核日期：2026-09-28。版本：`0.1.6-preview.17`。本轮只优化有复现证据的后端开销与失败路径，不改 UI、Prompt、生成配方或小说数据。
 
-## 当前架构
-
-- 桌面保存由 renderer 的共享保存队列进入 preload/IPC，再由 main process 的 StorageService 执行。完整 AppData API、JSON 导入导出和 JSON fallback 保留。
-- SQLite 使用实体 JSON payload、差量快照写入、revision 冲突校验和短事务。生成检查点已经按 job 读取校验材料；正式章节/修订提交仍读取完整资料，以校验跨集合关联。
-- Agent Runtime 是独立 Node 入口，复用领域服务和存储事务。四个项目概览工具已有定向只读查询；其他完整详情仍可能读取全库。
-- AI 请求统一经过主进程传输、凭据服务、限流、重试、取消和读取超时。Novelty/冗余/质量诊断按需加载；已有正文 hash 关联和报告复用，不新增跨正文的报告缓存。
-
 ## 本轮修复
 
 | 问题 | 处理 | 边界 |
@@ -81,16 +74,6 @@ CI 使用确定性的行为/复杂度断言，不把机器耗时直接设成易�
 - 并发限流等待者分别预留第 1/2/3 秒的额度；HTTP 完成、失败、取消和超时不残留定时器与外部 abort 监听。
 
 同一机器同一 fixture 的 p50 持续回退超过 25% 才值得复测调查；单次 p95 波动不直接判失败。操作次数、数据一致性与事务回滚是硬回归条件。
-
-## 文件范围
-
-- `src/main/BackupService.ts`、`src/main/ipc/storageDataOperations.ts`、`src/main/ipc/dataIpcHandlers.ts`：懒加载备份、完整文件发布、存储实例绑定。
-- `src/storage/SqliteStorageService.ts`、`src/storage/sqlite/sqliteInitialization.ts`：连接/迁移生命周期，保持写入事务 API。
-- `src/shared/normalizers/appData.ts`：旧模式索引。
-- `src/main/RateLimiter.ts`、`src/main/services/AiCallProgressStore.ts`、`src/main/LogService.ts`：并发额度、轮询与日志开销。
-- `src/services/NoveltyDetector.ts`、`src/services/novelty/noveltyText.ts`：单次匹配结果复用。
-- 新增 `validate-backend-backup-laziness`、`validate-backend-ai-performance`、`validate-sqlite-initialization`、`validate-legacy-pipeline-mode-index`、`validate-novelty-audit-memo` 五个脚本；旧候选撤销脚本继续校验 main 可信 actor 与 revision，适配捕获实例的新调用形式。
-- `scripts/benchmark-backend-checkpoints.mjs`、`scripts/run-tests.mjs`、package 版本与脚本、README/ROADMAP/CHANGELOG 和本记录：基准、回归注册及发布说明。
 
 ## 验收与本地包
 

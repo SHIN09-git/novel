@@ -30,6 +30,8 @@ export class AgentToolService {
   }
 
   static async callTool(input: AgentToolCallInput): Promise<AgentToolCallResult> {
+    const definition = AGENT_TOOL_DEFINITIONS.find(tool => tool.name === input.name)
+    if (!definition) throw new Error(`Unknown agent tool: ${input.name}`)
     const args = input.arguments ?? {}
     if (input.name === 'agent.listAvailableChannels') {
       return { tool: input.name, ok: true, storage: { source: 'empty', storagePath: null, userDataPath: null, revision: 'not_applicable' },
@@ -46,7 +48,7 @@ export class AgentToolService {
     })
 
     const readResult = await handleAgentRuntimeReadTool(input.name, args, runtime)
-    const result = readResult.handled
+    const result = readResult.handled || definition.riskLevel === 'read'
       ? readResult
       : await handleAgentWriteTool(input.name, args, runtime.data, runtime)
     if (!result.handled) throw new Error(`Unknown agent tool: ${input.name}`)

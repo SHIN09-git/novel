@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import Ajv from 'ajv'
 import { build } from 'esbuild'
 import { repoRoot } from './utils/repo-root.mjs'
+import { publicSourceFiles, isGuideFile } from './utils/public-source-files.mjs'
 
 const root = repoRoot
 const outDir = join(root, 'tmp', 'agent-runtime-p5-test')
@@ -403,6 +405,58 @@ const fixturePath = join(outDir, 'novel-director-data.json')
 await writeFile(fixturePath, JSON.stringify(data, null, 2), 'utf-8')
 
 const toolNames = AgentToolService.listTools().map((tool) => tool.name)
+assert(toolNames.length === new Set(toolNames).size, 'Tool names must be unique.')
+// Check runnable examples, not prose about historical or nonexistent tools.
+const staleNames = []
+const example = /(?:^[ \t]*(?:[-*] )?|`|--name(?:=|[ \t]+)["']?|["']name["']\s*:\s*["'])(agent\.[a-zA-Z]\w*)(?=["'`\s(]|$)/gm
+assert(Array.from('`agent --name agent.stale` and {"name":"agent.other"} or `agent.old()`'.matchAll(example),
+  match => match[1]).join(',') === 'agent.stale,agent.other,agent.old', 'Extract CLI, JSON and inline tool names.')
+for (const file of publicSourceFiles().filter(isGuideFile)) {
+  for (const [, name] of read(file).matchAll(example)) {
+    if (!toolNames.includes(name)) staleNames.push(file + ': ' + name)
+  }
+}
+assert(staleNames.length === 0, 'Unregistered MCP tools in examples: ' + staleNames.join(', '))
+const ajv = new Ajv({ strictTypes: true, keywords: ['x-editable-fields', 'x-worldEditableFieldsByEntity'] })
+const handoff = { jobId: 'j', agentRunId: 'r', handoffId: 'h' }
+const writingInput = { mode: 'compose', voice: '克制', parts: [{ text: '雨声' }, { ref: 'plan' }] }
+const handoffCalls = {
+  'agent.getChapterDraftHandoff': { jobId: 'j' },
+  'agent.previewChapterWritingRequest': { jobId: 'j', writingInput, detail: 'full' },
+  'agent.generateChapterDraftFromHandoff': { ...handoff, writingInput, expectedRequestHash: 'approved' },
+  'agent.submitChapterDraft': { ...handoff, title: '渡河', body: '船离岸了。' }
+}
+for (const tool of Object.keys(handoffCalls)) assert(toolNames.includes(tool), tool + ': missing handoff tool')
+for (const { name, inputSchema } of AgentToolService.listTools()) {
+  const accepts = ajv.compile(inputSchema)
+  for (const key of inputSchema.required ?? []) {
+    assert(Object.hasOwn(inputSchema.properties, key), `${name}: missing schema for required argument ${key}`)
+  }
+  if (handoffCalls[name]) {
+    const input = handoffCalls[name]
+    assert(accepts(input) && accepts({ ...input, projectId: 'p' }), name + ': accept legacy and project-bound calls')
+    assert(!accepts({ ...input, projectId: '' }) && !accepts({ ...input, jobId: '' }), name + ': reject empty identifiers')
+  }
+  if (name === 'agent.previewBookReferenceEdit' || name === 'agent.applyBookReferenceEdit') {
+    const common = { projectId: 'p', operationId: 'edit', reason: '校正',
+      ...(name === 'agent.applyBookReferenceEdit' ? { expectedFingerprint: 'source' } : {}) }
+    const stage = { entity: 'stage_summary', patch: { chapterStart: 1, chapterEnd: 3 } }
+    const bible = { entity: 'story_bible', patch: { corePremise: '渡河' } }
+    const undo = { restoreOperationId: 'earlier' }
+    for (const ok of [bible, stage, undo, { entity: 'stage_summary', summaryId: 's', patch: { pacingState: '快' } }]) {
+      assert(accepts({ ...common, ...ok }), name + ': ' + ajv.errorsText(accepts.errors))
+    }
+    for (const bad of [{ ...bible, summaryId: 's' }, { ...bible, patch: stage.patch }, { ...stage, summaryId: 's', patch: bible.patch },
+      { ...stage, patch: { chapterStart: 1 } }, { ...stage, patch: { chapterStart: 0, chapterEnd: 3 } },
+      { ...bible, patch: { unknown: 'x' } }, { ...bible, patch: {} }, { ...stage, ...undo }]) {
+      assert(!accepts({ ...common, ...bad }), name + ': schema accepted invalid edit ' + JSON.stringify(bad))
+    }
+  }
+}
+await AgentToolService.callTool({ name: 'agent.undeclared', arguments: { storagePath: 42 } }).then(
+  () => { throw new Error('An undeclared tool must not execute.') },
+  error => assert(error.message === 'Unknown agent tool: agent.undeclared', 'Reject unknown tools before storage access.')
+)
 for (const requiredName of [
   'agent.listProjects',
   'agent.getProjectDigest',
@@ -600,6 +654,14 @@ try {
   assert(init.result?.capabilities?.tools, 'MCP server initialize should advertise tools capability.')
   const tools = await requestLine(server, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
   assert(tools.result.tools.some((tool) => tool.name === 'agent.listProjects'), 'MCP tools/list should include agent.listProjects.')
+  const advertised = new Map(tools.result.tools.map(tool => [tool.name, tool]))
+  assert(advertised.size === toolNames.length, 'MCP must advertise the runtime tool set.')
+  for (const { name, riskLevel, inputSchema } of AgentToolService.listTools()) {
+    const tool = advertised.get(name)
+    assert(tool && JSON.stringify(tool.inputSchema) === JSON.stringify(inputSchema), `${name}: MCP schema drift`)
+    if (riskLevel === 'read') assert(tool.annotations?.readOnlyHint === true, `${name}: missing read-only hint`)
+    if (riskLevel === 'write_commit') assert(!tool.annotations?.readOnlyHint, `${name}: commit advertised as read-only`)
+  }
   const call = await requestLine(server, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'agent.listProjects', arguments: { storagePath: fixturePath } } })
   assert(call.result.structuredContent.data.some((project) => project.id === 'project-1'), 'MCP tools/call should invoke Agent tool.')
 } finally {

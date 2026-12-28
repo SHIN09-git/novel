@@ -21,20 +21,6 @@
 - 旧回执没有变更前值时只能查看，系统不编造可撤销记录。导入合并发生 ID 重映射、或回执包含必须脱敏的原值时，保留历史但不自动恢复该回执。
 - 候选不能删除章节；事实角色或记录归属改变后，旧撤销不跨对象恢复。创作分歧并不因此新增门禁。
 
-### 共享实现
-
-| 范围 | 主要文件与目的 |
-| --- | --- |
-| 类型与旧数据 | `shared/types/candidateDecision.ts`、两个 candidateDecision normalizer：可选字段差异、归属、撤销预览及原回执引用；旧数据继续打开 |
-| 决定与补偿 | `CandidateDecisionService`、`CandidateDecisionUndoService`、`candidateDecisionEffects/UndoChecks/Primitives`：字段级差异、幂等、明确冲突恢复、依赖检查与补偿记录 |
-| 状态事实 | `characterState/stateMutations.ts`：修复空事实编号，允许撤销后的候选重新入账且保留旧流水 |
-| 原子保存 | `JsonStorageService`、`sqlite/sqliteCandidateDecisions.ts`、IPC 类型和 `useAppData`：原命令支持撤销删除集，SQLite 同一短事务写入；JSON fallback、共享队列与 revision 冲突校验保留 |
-| 作者界面 | `DecisionInboxView`、`views/inbox/DecisionInboxHistory/UndoPreview/decisionInboxUiModel`、`inbox.css`：部分选择、专项筛选、处理历史、差异和内联确认 |
-| Agent | `agentCandidateUndoTools/Definitions`、输出格式化、分发与 Runtime：三项工具复用相同预览、命令和事务，不直接修改数据文件 |
-| 导入 | `dataMerge/referenceRemapping.ts`：保留原回执引用；ID 被重映射时不冒用旧字段日志 |
-
-新增 Agent 工具：`agent.getCandidateDecisionHistory`、`agent.previewCandidateDecisionUndo`、`agent.undoCandidateDecision`。先 compact 查询历史，需要字段详情时用 `detail: "full"`；提交传入预览指纹、当前 revision 和独立 `operationId`。重试相同命令沿用 ID，重新决定使用新 ID。Agent 确认不冒充人工授权，项目级高风险授权仍在后续 W08。
-
 ### 验收方式
 
 ```powershell
@@ -89,19 +75,16 @@ git diff --check
 F19E02D8FA2F865322E835B3D5E39DCBF1967F50B3CABB22542F4C7D36AC768B
 ```
 
-### 后续工作
+### 当时的限制
 
 - 时间线候选的处理、编辑、接受与撤销已纳入相同机制；生产流水线仍没有独立的自动时间线提取步骤，本批不声称补齐。
 - 撤销覆盖共享候选命令形成的新回执。旧页面中仍有直接保存的历史入口，不能凭旧记录补造决定前值；需按后续统一入口工作逐步接入。
 - 本批按字段记录差异，数组按字段整体恢复；关联 ID 数组仅对现有 Trace 成员做增量补偿。更细的数组项合并尚未实现。
-- 项目级 Agent 授权、任务编辑与局部上下文重建、真实模型质量/成本对照、长篇数据实测继续按全盘计划执行。
 - 未验证实际安装、卸载和跨版升级；未签名，不自动发布 GitHub。
 
 ## English
 
 Preview.5 adds candidate history, partial event selection, specialty filters and explicit undo. Undo creates a compensating receipt, restores only affected fields and preserves unrelated later edits and ledger history. Conflicting fields require an inline acknowledgement; a second undo modal is not needed. Chapter prose is not rewound by a candidate decision.
-
-UI and three Agent tools reuse the same transaction-backed decision command, JSON fallback, shared save queue and revision checks. Agent acknowledgement is not human approval. Legacy or remapped receipts without trustworthy before-values remain readable but are not automatically reversible.
 
 The commands above use isolated synthetic data. Typecheck, all 120 validation scripts, production build and Windows packaging passed. The final unpacked app passed 44 real UI journey checks with 26 screenshots, including edited ledger conflicts and reload persistence. Core undo passed 24 checks, specialty handling 31, storage 28 and Agent undo 23 (11 native SQLite). Node bindings were restored and test processes exited.
 

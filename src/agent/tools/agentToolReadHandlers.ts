@@ -22,6 +22,7 @@ import {
   findProjectId,
   readOptions,
   requiredPositiveInteger,
+  handoffJobId,
   requiredString,
   stringArg
 } from './agentToolArguments'
@@ -73,28 +74,28 @@ export function handleAgentReadTool(
   if (revisionRead.handled) return revisionRead
   switch (name) {
     case 'agent.previewChapterWritingRequest': {
-      const jobId = requiredString(args, 'jobId')
+      const jobId = handoffJobId(data, args)
       const input = parseWritingInput(args.writingInput)
       const readRefs = args.readRefs ?? []
       if (!Array.isArray(readRefs) || readRefs.some(id => typeof id !== 'string')) throw new Error('readRefs 需要参考 ID 列表。')
-      const { messages, materials, inputHash: _base, ...preview } = previewAgentWritingRequest(data, jobId, input, readRefs)
+      const { messages, materials, ...preview } = previewAgentWritingRequest(data, jobId, input, readRefs)
       const job = data.chapterGenerationJobs.find(j => j.id === jobId)!
       const settings = resolvePipelineRoleSettings(job.aiRunConfig, data.settings, 'prose')
-      return { handled: true, payload: { ...preview, provider: settings.apiProvider, model: settings.modelName,
+      return { handled: true, payload: { ...preview, projectId: job.projectId, provider: settings.apiProvider, model: settings.modelName,
         ...(args.detail === 'full' ? { messages: redactCandidateValue(messages, data) } : {}),
         ...(materials ? { materials: redactCandidateValue(materials, data) } : {}),
         nextAction: { tool: 'agent.generateChapterDraftFromHandoff', arguments: { agentRunId: preview.agentRunId,
-          jobId, handoffId: preview.handoffId, expectedRequestHash: preview.requestHash }, requiresInput: input ? ['writingInput'] : [] } } }
+          projectId: job.projectId, jobId, handoffId: preview.handoffId, expectedRequestHash: preview.requestHash }, requiresInput: input ? ['writingInput'] : [] } } }
     }
     case 'agent.getChapterDraftHandoff': {
-      const jobId = requiredString(args, 'jobId')
+      const jobId = handoffJobId(data, args)
       const { job, run, handoff } = currentWritingHandoff(data, jobId)
       return { handled: true, payload: { projectId: job.projectId, chapterOrder: job.targetChapterOrder, jobId, agentRunId: run.id,
         kind: handoff.kind, handoffId: handoff.handoffId, inputHash: handoff.inputHash,
         ...redactCandidateValue({ messages: handoff.messages.map(({ role, content }) => ({ role, content: redactSensitiveText(content) })),
           plan: JSON.parse(JSON.stringify(handoff.plan, (_, v) => typeof v === 'string' ? redactSensitiveText(v) : v)),
           includedHardCanonItemIds: handoff.includedHardCanonItemIds }, data),
-        nextAction: { tool: 'agent.submitChapterDraft', arguments: { jobId, agentRunId: run.id, handoffId: handoff.handoffId },
+        nextAction: { tool: 'agent.submitChapterDraft', arguments: { projectId: job.projectId, jobId, agentRunId: run.id, handoffId: handoff.handoffId },
           requiresInput: ['title', 'body'] } } }
     }
     case 'agent.getRevisionReview':

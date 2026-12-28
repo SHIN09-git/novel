@@ -33,6 +33,7 @@ import {
   findProjectId,
   hasApproval,
   requiredPositiveInteger,
+  handoffJobId,
   requiredString,
   safePipelineMode,
   safeSafetyMode,
@@ -170,7 +171,7 @@ export async function handleAgentWriteTool(
       }
     }
     case 'agent.generateChapterDraftFromHandoff': {
-      const agentRunId = requiredString(args, 'agentRunId'), jobId = requiredString(args, 'jobId')
+      const agentRunId = requiredString(args, 'agentRunId'), jobId = handoffJobId(data, args)
       const dispatchWriting = { input: parseWritingInput(args.writingInput), handoffId: requiredString(args, 'handoffId'),
         expectedRequestHash: args.expectedRequestHash === undefined ? undefined : requiredString(args, 'expectedRequestHash') }
       let result: Awaited<ReturnType<typeof executeAgentChapterPipeline>>
@@ -182,9 +183,10 @@ export async function handleAgentWriteTool(
     }
     case 'agent.submitChapterDraft': {
       const agentRunId = requiredString(args, 'agentRunId')
+      const jobId = handoffJobId(data, args)
       const body = args.body
       if (typeof body !== 'string' || !body.trim()) throw new Error('交稿需要非空正文。')
-      const executed = await executeAgentChapterPipeline({ runtime, agentRunId, jobId: requiredString(args, 'jobId'),
+      const executed = await executeAgentChapterPipeline({ runtime, agentRunId, jobId,
         agentDraftSubmission: { handoffId: requiredString(args, 'handoffId'), title: requiredString(args, 'title'), body, actorTag: readActorTag(args.actorTag) } })
       return { handled: true, payload: { workItem: await readAgentChapterWorkItem(runtime, { projectId: executed.job.projectId, agentRunId }) } }
     }

@@ -41,11 +41,24 @@ Novel Director 的本地目录按用途分为三层：
 
 ### 上一公开发行（2026-11-11）
 
-`0.1.6-preview.20` 合并了[长篇完稿修复 P0–P2](./LONG_NOVEL_COMPLETION_REPAIR_PLAN.md)。安装请用 `release/Novel Director Setup 0.1.6-preview.20.exe`；不安装可直接打开 `release/win-unpacked/Novel Director.exe`。打开项目，在**设置 → 运行信息**中核对应用版本、运行方式和程序位置。已安装的旧版不会因更新仓库目录而自动升级。
+`0.1.6-preview.20` 合并了长篇完稿修复 P0–P2。安装请用 `release/Novel Director Setup 0.1.6-preview.20.exe`；不安装可直接打开 `release/win-unpacked/Novel Director.exe`。打开项目，在**设置 → 运行信息**中核对应用版本、运行方式和程序位置。已安装的旧版不会因更新仓库目录而自动升级。
 
 本次使用隔离依赖打包，保留命令行用的 Node SQLite 绑定。临时与正式路径的 Windows 成品均通过启动与 SQLite 检查；包内 133 个构建文件与本次生产构建逐项相符。另将 NSIS 安装包释放到临时目录，128 个应用文件与对应的 `win-unpacked` 文件逐一比较，文件名和 SHA-256 均相同。可运行 `node scripts/verify-win-installer-payload.mjs` 复核，结果见 `release/INSTALLER_PAYLOAD_CHECK.json`。安装包未签名，本次验收没有覆盖本机已安装的应用。公开分发使用 [v0.1.6-preview.20 预发布](https://github.com/SHIN09-git/novel/releases/tag/v0.1.6-preview.20)；下载 Windows 安装包和同页的 `SHA256SUMS.txt` 配套校验。该标签保留安装包使用的 Electron 39.8.10 和 better-sqlite3 12.9.0，开发主线可使用更新的依赖。
 
 类型检查、生产构建、174 项回归通过。正式程序的 11 项功能记录见 `release/FUNCTIONAL_ACCEPTANCE.json`：包括 946 字草稿在 800 字上限下完整保留、审稿失败重启后不重写、硬规则阻断与去重、跨章余额与写回、费用、单章和六章导向、批量改名。使用临时书库和本机模型替身，未调用付费模型。桌面验收脚本应逐个运行：多套用例同时操作窗口时出现过读取界面超时，单独重跑保稿套件 7 项均通过。
+
+<details>
+<summary>Preview.20 隔离样书验收细节</summary>
+
+隔离验收：在临时 SQLite 书库中，先让本地审稿在正文保存后失败，再让标记步骤完成的写入失败。两次重开重试后，写作模型替身总共只调用一次，书库中仍是同一条草稿。另一组在失败后先手改正文，重试只审修改后的版本，篇幅提示也重新计算；手改稿明显过短时停在本地，不发起付费复盘。供应商明确报告截断但正文片段以句号收尾，仍不能采纳。可运行 `node scripts/validate-agent-pipeline-execution.mjs --sqlite-retention` 复核。
+
+隔离样本覆盖 96 章：第 66 章缺失、第 74 章仅有草稿、第 80 章为空、第 88 章归档、第 92 章有旧正文但新修订未写回。276 个正式字距下限还差 15,000 字。真实桌面验收中人为让第 74 章正式写入失败，确认没有半章留下；从提示重新加载，回到同一草稿再次采纳，只产生一笔正式提交。预览拒绝、未授权、版本过期等在开始写入之前拦下的操作不记作存储失败。复核见[全书服务与桌面/MCP 数据口径](../scripts/validate-book-progress.mjs)、[连写顺序](../scripts/validate-batch-writeback-order.mjs)、[失败凭据](../scripts/validate-chapter-writeback-failures.mjs)和[桌面实测](../scripts/qa-book-progress.mjs)。下一批是 **P1-B：角色资料滞后和跨章事实核对**。
+
+- **隔离样书复现**：小葵第 10 章有十文，第 12 章收到二十文。收入待确认时，第 13 章仍为十文；确认后为三十文，回看第 11 章仍为十文。另一份 96 章样书在第 2 章记十文，第 5 章支出三文却记剩十一文，指出应剩七文、相差四文。若修订移除了原句，旧证据不能继续证明这项矛盾。
+
+本批验收：类型检查、全量 174 个验证脚本和生产构建通过。隔离桌面实测确认：修改人民币价目只重算对应金额；取消预估不发请求；第 91–96 章与单独第 96 章的导向重启后仍有效；第 1–32 章改名只产生一次回执，并发修改不覆盖。未调用付费模型。
+
+</details>
 
 上一版完整保留在 `releases/archive/v0.1.6-preview.19-2026-11-11T10-41-50-069Z/`。安装包 SHA-256：`AA38B6DBCBA629591113D928617F4EA82EE9C9DCFDFD199E67A7A9CE4C0D50CE`。
 
@@ -129,7 +142,7 @@ This unsigned Windows x64 candidate is qualified separately from public releases
 
 ### Previous Public Release (2026-11-11)
 
-Preview.20 ships the [P0–P2 long-manuscript repairs](./LONG_NOVEL_COMPLETION_REPAIR_PLAN.md). Install `release/Novel Director Setup 0.1.6-preview.20.exe` or start `release/win-unpacked/Novel Director.exe`. In an open project, Settings → Runtime information shows the application version, packaged mode and executable path. An installed older copy is not automatically updated by a new repository build.
+Preview.20 ships the P0–P2 long-manuscript repairs. Install `release/Novel Director Setup 0.1.6-preview.20.exe` or start `release/win-unpacked/Novel Director.exe`. In an open project, Settings → Runtime information shows the application version, packaged mode and executable path. An installed older copy is not automatically updated by a new repository build.
 
 Both staged and final executables passed isolated startup and SQLite checks. All 133 production build files matched the application archive; all 128 files extracted from the NSIS application payload matched the unpacked release by name and SHA-256. Recheck with `node scripts/verify-win-installer-payload.mjs`; see `release/INSTALLER_PAYLOAD_CHECK.json`. The unsigned installer was not installed over an existing copy during testing. Download the Windows installer and matching `SHA256SUMS.txt` from the [v0.1.6-preview.20 prerelease](https://github.com/SHIN09-git/novel/releases/tag/v0.1.6-preview.20). The tag retains the binary's Electron 39.8.10 and better-sqlite3 12.9.0; the development branch may use newer dependencies. The complete Preview.19 rollback is at `releases/archive/v0.1.6-preview.19-2026-11-11T10-41-50-069Z/`.
 

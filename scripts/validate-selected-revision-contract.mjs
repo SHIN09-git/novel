@@ -44,5 +44,18 @@ for (const bad of [expected + '尾注', expected.replace(lock, '已经点灯。'
 }
 for (const bad of [undefined, [], [-1], [2.5], [...out.selectionEditLengths, 0]]) assert.throws(() => inspect(p, src, expected, bad))
 assert.throws(() => apply(p, src, { edits: [{ id: 's1.1', text: '她\n走。' }] }, true))
+const quoted = '> 她没回答。\r\n> 灯还亮着。'
+const block = plan(quoted, [{ text: quoted }])
+const replace = text => apply(block, quoted, { edits: [{ id: 's1.1', text }] }, true)
+assert.throws(() => replace(quoted.replace('> 灯', '灯')), /引用/)
+assert.throws(() => replace(quoted.replace('\r\n', '\n')), /换行/)
+assert.equal(replace(quoted.replace('没', '没有')).revisedText, quoted.replace('没', '没有'))
+const cleanRange = (body, text, replacement) =>
+  apply(plan(body, [{ text }]), body, { edits: [{ id: 's1.1', text: replacement }] }, true).revisedText
+assert.equal(cleanRange('刻着 - 线条。', '- 线条', '一道划痕'), '刻着 一道划痕。')
+assert.throws(() => cleanRange('#旧灯', '旧', ' 新'), /标题/)
+const offsetBreaks = '甲\n乙丙丁'
+assert.throws(() => apply(plan(offsetBreaks, [{ text: '甲\n乙' }, { text: '丙丁' }]), offsetBreaks,
+  { edits: [{ id: 's1.1', text: '甲乙' }, { id: 's2.1', text: '丙\n丁' }] }, true), /换行/)
 assert.doesNotThrow(() => apply(p, src, { edits: [{ id: 's1.1', text: '她抬头。' }] }, true))
 console.log('PASS selected revision: ordered excerpts, literal locks, read-only references, unchanged CRLF/Unicode, stale and malformed patches refused.')

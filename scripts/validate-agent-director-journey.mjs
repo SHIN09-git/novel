@@ -428,12 +428,22 @@ try {
   }
 
   const metrics = { toolCalls: 0, compactReplyBytes: 0, mcpResultBytes: 0, fullDraftBytes: 0 }
-  const call = async (name, args = {}) => {
+  const invoke = async (name, args = {}) => {
     const input = name === 'listAvailableChannels' ? {} : { storagePath, userDataPath, ...args }
     log('tool', { name, projectId: args.projectId, jobId: args.jobId, operationId: args.operationId })
     if (packagedWriting) writingTool = name
-    const result = packagedQa ? await packagedQa.call(name, input)
-      : await api.AgentToolService.callTool({ name: `agent.${name}`, arguments: input })
+    return packagedQa ? packagedQa.call(name, input)
+      : api.AgentToolService.callTool({ name: `agent.${name}`, arguments: input })
+  }
+  // Reconnect probes exercise the same endpoint, outside the measured director path.
+  let handoffReadChecks = 0
+  const inspectHandoff = async (name, args) => {
+    assert(['getChapterWorkItem', 'getChapterDraftHandoff'].includes(name))
+    handoffReadChecks += 1
+    return (await invoke(name, args)).data
+  }
+  const call = async (name, args) => {
+    const result = await invoke(name, args)
     metrics.toolCalls += 1
     metrics.compactReplyBytes += Buffer.byteLength(JSON.stringify(result))
     metrics.mcpResultBytes += Buffer.byteLength(JSON.stringify({
@@ -576,8 +586,31 @@ try {
       const item = (await execute({ ...taskApplied.data.nextExecution.arguments, stopAfterStep: 'build_prompt' })).data.workItem
       const { revision } = await snapshot()
       const callsBefore = mockRequests.length
-      const { writingInput, preview, proof } = await previewWritingOrder(call, item, taskFixture(chapterOrder), Boolean(bookGrant))
+      const resumed = await inspectHandoff('getChapterWorkItem', { projectId, agentRunId })
+      assert.equal(resumed.state, 'awaiting_prose_draft')
+      assert.deepEqual(resumed.previewModelInput, item.previewModelInput)
+      const handoff = await inspectHandoff('getChapterDraftHandoff', resumed.nextAction.arguments)
+      const { writingInput, preview, proof, catalog: compact } = await previewWritingOrder(call, resumed, taskFixture(chapterOrder), Boolean(bookGrant))
+      assert(handoff.inputHash && compact.inputHash === handoff.inputHash, 'Compact preview must identify its source handoff')
+      assert.equal(compact.projectId, projectId)
+      assert.equal(compact.handoffId, resumed.writeWithModel.arguments.handoffId)
+      for (const action of [resumed.nextAction, resumed.previewModelInput, resumed.writeWithModel]) {
+        assert.equal(action.arguments.projectId, projectId)
+      }
+      assert(compact.references.some(r => r.ref === 'plan'))
+      assert.equal(preview.inputHash, handoff.inputHash)
+      assert.notEqual(preview.requestHash, compact.requestHash)
+      assert.equal(preview.nextAction.arguments.expectedRequestHash, preview.requestHash)
+      assert.deepEqual(preview.nextAction.requiresInput, ['writingInput'])
+      assert.deepEqual(compact.nextAction.requiresInput, [])
       const args = { ...preview.nextAction.arguments, writingInput }
+      assert.equal(args.projectId, projectId)
+      const wrong = { jobId: args.jobId, projectId: projectId + '-unrelated' }
+      await assert.rejects(call('previewChapterWritingRequest', wrong), /projectId/)
+      await assert.rejects(call('getChapterDraftHandoff', wrong), /projectId/)
+      await assert.rejects(call('generateChapterDraftFromHandoff', { ...args, ...wrong }), /projectId/)
+      await assert.rejects(call('submitChapterDraft', { ...wrong, agentRunId: args.agentRunId, handoffId: args.handoffId,
+        title: '临时标题', body: '这段文字不应写入。' }), /projectId/)
       await assert.rejects(call('generateChapterDraftFromHandoff', { ...args, expectedRequestHash: proof.controlRequestHash }), /未调用模型|已改变/)
       const previewAndStaleDispatchModelCalls = mockRequests.length - callsBefore
       assert.equal(previewAndStaleDispatchModelCalls, 0)
@@ -597,6 +630,12 @@ try {
         } finally { hold.release.resolve(); pipeline = await dispatch }
       }
       const written = pipeline.data.workItem
+      assert.equal(pipeline.data.draftId, written.draft.id)
+      assert.equal(written.job.id, args.jobId)
+      assert.equal(written.review.complete, true)
+      const reopened = await inspectHandoff('getChapterWorkItem', { projectId, agentRunId })
+      assert.deepEqual(written.review, reopened.review)
+      assert.equal(written.draft.id, reopened.draft.id)
       assert.equal(written.state, 'review_draft', JSON.stringify(written.job))
       dispatchedFourth = { args, draftId: written.draft.id }
       const marked = mockRequests.filter(req => req.prompt.includes(proseVoice))
@@ -889,6 +928,7 @@ try {
     ok: true,
     mode: libraryManagement ? 'library_management' : bookCreative ? 'book_creative' : priorityFixes ? 'priority_fixes' : customWriting ? 'agent_writing_input' : useWorkItems ? 'work_item' : 'legacy',
     ...metrics,
+    handoffReadChecks,
     mcpReconnectChecks,
     storage: useSqlite ? 'isolated-sqlite' : 'isolated-json',
     chaptersCommitted: 5,

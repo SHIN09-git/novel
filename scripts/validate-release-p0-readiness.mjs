@@ -1,9 +1,9 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, relative } from 'node:path'
+import { repoRoot as root } from './utils/repo-root.mjs'
 
-const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const checks = []
 
 function read(relativePath) {
@@ -38,12 +38,6 @@ const quickstart = read('QUICKSTART.md')
 const testing = read('TESTING.md')
 const runTests = read('scripts/run-tests.mjs')
 const rcRegression = read('scripts/rc-regression.mjs')
-const publicReleaseCleanup = read('scripts/validate-public-release-cleanup.mjs')
-const mojibakeValidator = read('scripts/validate-no-mojibake.mjs')
-const sqliteValidator = read('scripts/validate-sqlite-storage.mjs')
-const secureCredentialsValidator = read('scripts/validate-secure-credentials.mjs')
-const electronSecurityValidator = read('scripts/validate-electron-security-p0.mjs')
-const repoRootUtility = read('scripts/utils/repo-root.mjs')
 const cwdRootScripts = listMjsFiles(join(root, 'scripts'))
   .map((absolutePath) => ({
     relativePath: relative(root, absolutePath).replaceAll('\\', '/'),
@@ -84,13 +78,17 @@ check('mojibake regression remains in npm test', /validate-no-mojibake\.mjs/.tes
 check('release P0 readiness validation is in npm test', /validate-release-p0-readiness\.mjs/.test(runTests))
 check('test runner uses repository root cwd for every validation script', /const root = dirname\(scriptsDir\)/.test(runTests) && /cwd: root/.test(runTests))
 check('RC regression fixture self-locates repository root', /fileURLToPath\(import\.meta\.url\)/.test(rcRegression) && /const root = dirname\(dirname\(fileURLToPath\(import\.meta\.url\)\)\)/.test(rcRegression))
-check('release readiness and cleanup validators self-locate repository root', /fileURLToPath\(import\.meta\.url\)/.test(publicReleaseCleanup) && /dirname\(dirname\(fileURLToPath\(import\.meta\.url\)\)\)/.test(publicReleaseCleanup))
-check('mojibake validator self-locates repository root and scans scripts', /fileURLToPath\(import\.meta\.url\)/.test(mojibakeValidator) && /'scripts'/.test(mojibakeValidator))
-check('SQLite storage validator self-locates repository root', /fileURLToPath\(import\.meta\.url\)/.test(sqliteValidator) && /dirname\(dirname\(fileURLToPath\(import\.meta\.url\)\)\)/.test(sqliteValidator))
-check('secure credentials validator self-locates repository root', /fileURLToPath\(import\.meta\.url\)/.test(secureCredentialsValidator) && /dirname\(dirname\(fileURLToPath\(import\.meta\.url\)\)\)/.test(secureCredentialsValidator))
-check('Electron security validator self-locates repository root', /fileURLToPath\(import\.meta\.url\)/.test(electronSecurityValidator) && /dirname\(dirname\(fileURLToPath\(import\.meta\.url\)\)\)/.test(electronSecurityValidator))
-check('shared repo-root helper self-locates from import.meta.url', /fileURLToPath\(import\.meta\.url\)/.test(repoRootUtility) && /export const repoRoot/.test(repoRootUtility))
 check('validation scripts do not derive repository root from cwd', cwdRootScripts.length === 0, cwdRootScripts.join(', '))
+
+// Exercise path discovery, including the shared helper, without prescribing its implementation.
+for (const name of ['sqlite-storage', 'secure-credentials', 'electron-security-p0', 'no-mojibake', 'public-release-cleanup']) {
+  execFileSync(process.execPath, [`validate-${name}.mjs`], {
+    cwd: join(root, 'scripts'),
+    env: { ...process.env, NOVEL_DIRECTOR_API_REGISTRY: join(root, 'tmp', 'unused-test-api-registry.json') },
+    stdio: ['ignore', 'ignore', 'inherit']
+  })
+  check(`${name} runs outside the repository root`, true)
+}
 
 const failed = checks.filter((item) => !item.ok)
 if (failed.length > 0) {

@@ -110,10 +110,21 @@ function safetyModeArg(flags: ParsedArgs['flags']): string | undefined {
   return value === 'conservative' || value === 'experimental' || value === 'autonomous' ? value : undefined
 }
 
-function printHelp(): void {
+function printHelp(flags: ParsedArgs['flags']): void {
+  if (flags.tools || flags.name) {
+    const tools = AgentToolService.listTools()
+    const name = flag(flags, 'name')
+    const data = flags.name
+      ? tools.find(tool => tool.name === name)
+      : tools.map(({ name, riskLevel }) => ({ name, riskLevel }))
+    if (!data) throw new Error('Unknown tool. Use help --tools for registered names.')
+    console.log(JSON.stringify({ ok: true, command: 'help', data } satisfies CliOutput))
+    return
+  }
   console.log(`Novel Director Agent Runtime
 
 Commands:
+  help --tools | help --name <agent.toolName>
   call-tool --name <agent.toolName> --arguments-json <JSON object>
   list-projects
   project-digest --project-id <id> | --project <name-or-id>
@@ -336,7 +347,7 @@ async function callTool(parsed: ParsedArgs): Promise<AgentToolCallResult> {
 async function main(): Promise<void> {
   const parsed = parseArgs(process.argv.slice(2))
   if (parsed.command === 'help' || parsed.flags.help) {
-    printHelp()
+    printHelp(parsed.flags)
     return
   }
 

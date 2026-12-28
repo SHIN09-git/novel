@@ -14,16 +14,6 @@
 
 这次没有改变角色数据结构、生成逻辑、账本确认规则或 SQLite 保存协议。日志默认仍只记录日志；不自动生成事实，也不自动接受 AI 候选。
 
-### 代码位置
-
-- `CharactersView.tsx`：三个常驻页签面板及简化标题。
-- `CharacterWorkspaceTabs.tsx`：页签、候选计数、键盘焦点。
-- `CharacterListPane.tsx`：本地搜索及选中状态。
-- `CharacterStateLedgerPanel.tsx` / `CharacterStateLogPanel.tsx`：账本分组、按需创建、中文标签及输入名称。
-- `styles/views/characters.css`：主题、状态行、表单与窄窗口排版。
-- `validate-hig-workspace.mjs`：14 项静态/组件检查。
-- `qa-hig-workspace.mjs` / `utils/qa-character-workspace.mjs`：真实 Electron 交互、截图和隔离 SQLite 验证。
-
 ### 复现
 
 ```powershell

@@ -16,19 +16,6 @@
 - **请求取消**：章节、阅读、修订候选编辑器的直接 AI 重写支持“取消本次”；旧 bridge 没有单请求取消能力时保留兼容提示。切换对象后迟到结果不会落到新章节/修订版本。
 - **运行可辨认**：设置页的“运行信息”显示应用版本、构建时间、Electron、程序位置、数据位置。桌面发行版不凭路径猜测是安装版还是 unpacked。
 
-### 代码边界
-
-| 文件/模块 | 目的 |
-| --- | --- |
-| `CandidateDecisionService`、`MemoryCandidateService`、`AuthorDecisionPolicyService` | 统一候选目标、来源风险与预览指纹 |
-| `characterState/stateMutations`、`CharacterStateService` | 预览和入账共用状态事务计算 |
-| `useMemoryCandidates` | 旧候选入口接入来源说明，兼容缺字段数据 |
-| `ChapterVersionChainService`、章节版本 UI/动作 | 展示并恢复提交中的首次修订前正文 |
-| 修订生成/接受动作、`RevisionComparisonPanel`、修订样式 | 超范围候选保留、一次确认、候选优先布局 |
-| AI main service/IPC/preload、`AITransport`、重写组件与请求 Hook | run/call 级取消、旧 bridge 兼容、对象切换隔离 |
-| `RuntimeInfoService`、运行信息 IPC、设置面板、Vite main define | 显示实际运行版本和构建时间 |
-| 验证脚本、隔离 Electron QA、发布扫描 | 行为回归、真实桌面验证及扫描误报修复 |
-
 ### 验证记录
 
 | 验证 | 结果 |
@@ -91,7 +78,6 @@ QA 仅使用 `tmp/visual-qa/` 内的新建虚构项目和本机 HTTP stub；没�
 4. 单请求取消已覆盖直接重写入口，其他 AI 入口的精细等待阶段和取消仍按 W05 推进。
 5. Windows 签名、真实安装/卸载和跨版本升级未包含在本批隔离 unpacked 验收中；不声称已安装版完整验收。
 6. 新布局已验证 1280x720 与 1440x900，但尚未做所有 DPI、全部页面或辅助技术矩阵。
-7. W06-W10 继续按原计划执行；不以这次 UI 改善代替生成质量 A/B、长篇保存或检索效果测量。
 
 ## English
 

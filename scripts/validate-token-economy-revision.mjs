@@ -45,6 +45,31 @@ const remote = new RevisionAI(new AIClient({ hasApiKey: true }, {
   async chatCompletion() { return { ok: true, content: JSON.stringify(reply), finishReason: 'stop' } }
 }))
 const full = { ...local, revisionScope: 'full', type: 'fix_character_knowledge' }
+const cleanRange = async (fullChapterText, targetRange, revisedText) => {
+  reply = { ...fields, revisedText }
+  return remote.generateRevision({ ...local, type: 'reduce_ai_tone', fullChapterText, targetRange }, project)
+}
+assert.equal((await cleanRange('他刻下 - 记号。', '- 记号', '一道痕迹')).data?.revisedText, '一道痕迹')
+assert.equal((await cleanRange('#旧灯', '旧', ' 新')).ok, false)
+const prose = '灯灭了。\r\n\t\r\n船还没来。'
+for (const request of [
+  { ...full, fullChapterText: prose },
+  { ...full, fullChapterText: prose + '\r\n' + chapter },
+  { ...local, targetRange: prose, fullChapterText: '清晨。\n' + prose + '\n尾声。' }
+]) {
+  const original = request.revisionScope === 'local' ? request.targetRange : request.fullChapterText
+  const clean = { ...request, type: 'reduce_ai_tone' }
+  for (const revisedText of [original.replace('\r\n\t\r\n', ''), original.replace('\t', '新增一段。'), original + '\n旁注。']) {
+    reply = { ...fields, revisedText }
+    const refused = await remote.generateRevision(clean, project)
+    assert(!refused.ok && refused.data === null, 'Tone cleanup must not silently change paragraph structure.')
+  }
+  const edited = original.replace('没来', '未到')
+  reply = { ...fields, revisedText: edited.replace(/\r\n/g, '\n') }
+  assert.equal((await remote.generateRevision(clean, project)).data?.revisedText, edited)
+}
+reply = { ...fields, revisedText: '灯灭了。船还没来。' }
+assert.equal((await remote.generateRevision({ ...full, fullChapterText: prose, type: 'compress_pacing' }, project)).data?.revisedText, reply.revisedText)
 assert(revisionMessages(full, project)[1].content.includes(chapter))
 reply = { ...fields, edits: [{ before: '本章末尾的钟响了。', after: '钟响了。' }, { before: '最远的舱门', after: '远处的舱门' }] }
 const revised = await remote.generateRevision(full, project)
@@ -67,4 +92,11 @@ reply = { ...fields, revisedText: chapter + '次日。' }
 assert.equal((await remote.generateRevision(full, project)).data.revisedText, reply.revisedText)
 assert.throws(() => expandSparseRevision({ edits: [{ before: '咚咚', after: '一声' }] }, '咚咚咚'))
 assert.throws(() => expandSparseRevision({ edits: [{ before: target, after: '' }] }, `来路。\r\n${target}\r\n归途。`, true))
+for (const [before, after] of [['## 旧桥', '# 旧桥'], ['1. 开门', '2. 开门'], ['> 旧信', '旧信'], ['旧信', '- 旧信']]) {
+  const source = '序\r\n' + before
+  for (const output of [{ revisedText: '序\n' + after }, { edits: [{ before, after }] }]) {
+    assert.throws(() => expandSparseRevision(output, source, true), /标题|列表|引用/)
+    assert(expandSparseRevision(output, source).revisedText.endsWith(after))
+  }
+}
 console.log(`PASS revision: exact sparse edits, atomic refusal, full-response compatibility and opt-in neighbourhood. Same-output local estimate: ${original} -> ${smaller} tokens.`)

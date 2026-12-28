@@ -1,5 +1,6 @@
 import type { RevisionSelection, RevisionSelectionPlan } from '../../shared/types'
 import { draftContentHash } from '../DraftDiagnosticBindingService'
+import { assertSlotBreaks, preserveToneLayout } from './toneLayout'
 
 type Part = { text: string; id?: string }
 const exactHash = (body: string) => draftContentHash(JSON.stringify(body))
@@ -88,6 +89,7 @@ export function applySelectedEdits(plan: RevisionSelectionPlan, source: string, 
       Object.keys(e).some(k => k !== 'id' && k !== 'text') || !slots.has(e.id) || edits.has(e.id))
       return fail('模型返回了未知、重复或不可编辑的片段 ID。未保存候选。')
     if (source.length > slots.get(e.id)!.length && e.text.includes(source)) return fail('模型把完整原稿塞进了选区。')
+    if (preserveParagraphs) assertSlotBreaks(slots.get(e.id)!, e.text)
     edits.set(e.id, e.text)
   }
   const chunks: string[] = [], lengths: number[] = []
@@ -99,14 +101,12 @@ export function applySelectedEdits(plan: RevisionSelectionPlan, source: string, 
       if (p.id) lengths.push(text.length)
       return text
     }).join('')
-    if (preserveParagraphs) {
-      const shape = (s: string) => s.split(/(\r\n|\r|\n)/u).map((v, i) => i % 2 ? v : Boolean(v.trim()))
-      if (JSON.stringify(shape(range.text)) !== JSON.stringify(shape(replacement))) return fail('去 AI 味不能新增、删除段落或改变换行。')
-    }
     chunks.push(replacement)
     end = range.start + range.text.length
   }
   const revisedText = chunks.join('') + source.slice(end)
+  // A slot may start mid-line or just after an unselected Markdown marker.
+  if (preserveParagraphs) preserveToneLayout(source, revisedText)
   inspectSelectedRevision(plan, source, revisedText, lengths)
   return { revisedText, selectionEditLengths: lengths, changedSummary: typeof value.changedSummary === 'string' ? value.changedSummary : '',
     risks: typeof value.risks === 'string' ? value.risks : '', preservedFacts: typeof value.preservedFacts === 'string' ? value.preservedFacts : '' }

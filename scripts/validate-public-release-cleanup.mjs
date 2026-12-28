@@ -1,9 +1,8 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, posix } from 'node:path'
+import { publicSourceFiles, isGuideFile } from './utils/public-source-files.mjs'
+import { repoRoot as root } from './utils/repo-root.mjs'
 
-const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const checks = []
 
 function check(name, ok, details = '') {
@@ -12,20 +11,6 @@ function check(name, ok, details = '') {
 
 function read(path) {
   return readFileSync(join(root, path), 'utf8')
-}
-
-function walk(dir, files = []) {
-  const full = join(root, dir)
-  if (!existsSync(full)) return files
-  for (const entry of readdirSync(full)) {
-    if (dir === '.' && archiveBuildDirectories.has(entry)) continue
-    const relative = join(dir, entry)
-    const absolute = join(root, relative)
-    const stat = statSync(absolute)
-    if (stat.isDirectory()) walk(relative, files)
-    else files.push(relative)
-  }
-  return files
 }
 
 const requiredFiles = [
@@ -94,15 +79,19 @@ check('release token scanner accepts punctuation after a standalone token', open
 check('release token scanner ignores filename suffixes', !openAiLookingTokenPattern.test('03-high-risk-confirmation.png'))
 check('release token scanner ignores embedded token-shaped identifiers', !openAiLookingTokenPattern.test(`qa-${syntheticProviderToken}`))
 
-// Include pending public files and even force-added ignored files, not an author's private working library.
-const archiveBuildDirectories = new Set(['node_modules', '.git', 'out', 'tmp', '.npm-cache', '.electron-builder-cache', 'dist', 'dist-launcher', 'release', 'release-fixed', 'releases'])
-const releaseFiles = existsSync(join(root, '.git'))
-  ? execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean)
-  : walk('.')
+const releaseFiles = publicSourceFiles()
 const filesToScan = releaseFiles
   .filter((file) => !/\.(png|jpg|jpeg|gif|ico|exe|dll|bin)$/i.test(file))
 
 const suspicious = []
+const missingRefs = []
+const paths = new Set(releaseFiles)
+const npmScripts = text => Array.from(
+  text.matchAll(/\bnpm(?:\.cmd)?[ \t]+run[ \t]+(?:(?:--[\w-]+(?:=[^\s]+)?|-s)[ \t]+)*([\w:][\w:.-]*)/g),
+  match => match[1].replace(/\.$/, '')
+)
+check('npm examples resolve the script, not flags or forwarded arguments',
+  npmScripts('npm.cmd run --silent agent -- help --tools\nnpm run build.').join(',') === 'agent,build')
 for (const file of filesToScan) {
   let content = ''
   try {
@@ -110,11 +99,22 @@ for (const file of filesToScan) {
   } catch {
     continue
   }
+  if (isGuideFile(file)) {
+    const base = posix.dirname(file)
+    for (const [, target] of content.matchAll(/\]\((?![a-z]+:|\/\/)([^)\s?#]+\.md)(?=[)#? ])/gi)) {
+      const dest = posix.join(base, decodeURIComponent(target))
+      if (!paths.has(dest)) missingRefs.push(file + ': ' + target)
+    }
+    for (const name of npmScripts(content)) {
+      if (!Object.hasOwn(packageJson.scripts, name)) missingRefs.push(file + ': npm run ' + name)
+    }
+  }
   if (content.includes('G:' + '\\' + 'novel')) suspicious.push(`${file}: developer path`)
   if (openAiLookingTokenPattern.test(content)) suspicious.push(`${file}: OpenAI-looking token`)
   if (content.includes(launcherBinaryName)) suspicious.push(`${file}: tracked launcher binary reference`)
 }
 
+check('local Markdown links and npm commands resolve', !missingRefs.length, missingRefs.join('; '))
 check('no public-release sensitive string patterns found', suspicious.length === 0, suspicious.join('; '))
 
 const failed = checks.filter((item) => !item.ok)

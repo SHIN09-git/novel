@@ -74,6 +74,18 @@ export async function verifyBookRevisionBatch({ call, snapshot, projectId, grant
   const stage = await changeReference(call, projectId, 'creative-stage-create', { entity: 'stage_summary',
     patch: { chapterStart: 1, chapterEnd: 3, compressedPlotSummary: '林澄按章核对记录。' } })
   const summaryId = stage.receipt.targetId
+  const snapshotBefore = await snapshot()
+  for (const [badEdit, reason] of [
+    [{ entity: 'stage_summary', patch: { chapterStart: '3' } }, /正整数/],
+    [{ entity: 'stage_summary', patch: { chapterEnd: 0 } }, /正整数/],
+    [{ entity: 'story_bible', patch: { chapterStart: 1 } }, /不支持的资料字段/],
+    [{ restoreOperationId: stage.receipt.operationId, patch: { compressedPlotSummary: '不能混用' } }, /回退资料/]
+  ]) {
+    const args = { projectId, operationId: 'invalid-reference', reason: '预览与提交应使用相同约束。', ...badEdit }
+    await assert.rejects(call('previewBookReferenceEdit', args), reason)
+    await assert.rejects(call('applyBookReferenceEdit', { ...args, expectedFingerprint: stage.receipt.previewFingerprint }), reason)
+  }
+  assert.equal((await snapshot()).revision, snapshotBefore.revision)
   const revisedStage = await changeReference(call, projectId, 'creative-stage-edit', { entity: 'stage_summary',
     summaryId, patch: { compressedPlotSummary: '林澄核对了前三份记录。' } })
   await assert.rejects(call('previewBookReferenceEdit', { projectId, operationId: 'creative-stale-stage', reason: '不覆盖新稿。',

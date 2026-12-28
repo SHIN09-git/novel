@@ -227,9 +227,9 @@ export async function readAgentChapterWorkItem(runtime: AgentRuntimeData, args: 
   const handoff = job.proseMode === 'agent_handoff' && resumeFrom === 'generate_chapter_draft' && readChapterProseHandoff(steps.find(s => s.type === resumeFrom))
   if (handoff) {
     return { ...jobWork, state: 'awaiting_prose_draft' as const, ...(job.errorMessage ? { problem: summaryText(data, job.errorMessage, 300) } : {}),
-      previewModelInput: action('agent.previewChapterWritingRequest', { jobId: job.id }),
-      writeWithModel: action('agent.generateChapterDraftFromHandoff', { agentRunId: run.id, jobId: job.id, handoffId: handoff.handoffId }),
-      nextAction: action('agent.getChapterDraftHandoff', { jobId: job.id }) }
+      previewModelInput: action('agent.previewChapterWritingRequest', { projectId, jobId: job.id }),
+      writeWithModel: action('agent.generateChapterDraftFromHandoff', { ...common, jobId: job.id, handoffId: handoff.handoffId }),
+      nextAction: action('agent.getChapterDraftHandoff', { projectId, jobId: job.id }) }
   }
   const decision = !fragment && draft ? currentAgentDraftDecision(run, draft) : null
   const directorDecision = decision ? {

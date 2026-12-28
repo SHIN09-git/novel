@@ -157,7 +157,8 @@ export async function previewWritingOrder(call, item, { goal, forbiddenPayoffs }
   assert.notEqual(catalog.requestHash, actual.requestHash)
   assert(actual.inputTokenEstimate > 0 && actual.defaultTokenEstimate > 0)
   assert.equal(actual.nextAction.arguments.expectedRequestHash, actual.requestHash)
-  return { writingInput, preview: actual, proof: { orderedRefs: [second, first], pinnedRefs: pinned,
+  return { writingInput, preview: actual, catalog, proof: { orderedRefs: [second, first], pinnedRefs: pinned,
+    inputHash: actual.inputHash, projectBound: actual.projectId === item.previewModelInput.arguments.projectId,
     omittedPlanKeptBoundaries: true, controlRequestHash: control.requestHash, previewRequestHash: actual.requestHash } }
 }
 

@@ -19,11 +19,8 @@
 - 保留共享保存队列、SQLite/JSON、角色卡、状态推断和候选服务，没有新增数据库字段或模型调用。
 - 本轮不改变已有状态值解析、已生效事实的自动保存或角色删除语义。
 
-### 代码与复现
+### 复现环境
 
-- `useCharacterWorkspaceDraft.ts`：按项目/角色隔离 fact、log、conversion 表单，保护迟到回执并记录保存反馈。
-- `CharactersView.tsx`：沿用原有服务和队列，提交、清理与实际来源绑定。
-- `CharacterStateLedgerPanel.tsx`、`CharacterStateLogPanel.tsx`、`characters.css`：进行中、失败/成功状态、输入缓冲 key 和中文选项。
 - `validate-character-workspace-drafts.mjs`：运行实际视图动作，模拟延迟、失败和串行队列，不用源码匹配代替行为断言。
 - `qa-hig-workspace.mjs`、`utils/qa-character-workspace.mjs`：真实 Electron 中切换两个虚构角色、填写、保存及回读隔离 SQLite。
 

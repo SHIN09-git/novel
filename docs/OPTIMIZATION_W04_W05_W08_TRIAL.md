@@ -13,33 +13,6 @@
 5. 等待中的右键菜单收起不可操作的选项，只保留本次动作、状态、耗时和取消。
 6. 未配置模型或未实际调用 AI 时，保留原文的本地模板不再冒充新重写结果，也不会替换已编辑的候选。
 
-### Agent 修订入口
-
-| 工具 | 用途 |
-| --- | --- |
-| `agent.getRevisionSessions` | 读取项目内修订会话、要求、候选及当前来源指纹 |
-| `agent.getRevisionVersion` | 读取候选、来源是否过期、要求和版本指纹；全文显式选择 `detail: "full"` |
-| `agent.createRevisionRequest` | 建立绑定当前正文的局部或整章修订要求 |
-| `agent.generateRevisionVersion` | 通过工作台 AIService 生成待确认修订，重建现有修订上下文 |
-| `agent.editRevisionVersion` | 编辑时派生新候选，保留被取代版本，不覆盖历史 |
-| `agent.previewRevisionCommit` | 生成绑定精确正文和候选的提交预览 |
-| `agent.applyApprovedRevisionCommit` | 明确确认预览后，通过现有 RevisionCommit 事务提交 |
-
-先读取来源指纹，再创建要求、生成候选、审阅并预览提交，也可直接审阅界面内已有且来源有效的候选，无需伪造一次改写。`operationId` 用于同一命令重试，参数改变时用新的 ID。`confirm: true` 是 Agent 自身确认，不是人工审核。正式版本标记为“Agent 采纳修订”，提交内结构化 actor 关联 AgentRun 和预览；不伪造人工批准。仅有未关联草稿时可以生成候选，但正式章节提交仍需要有效章节目标。
-
-工具与现有人类界面共享 revisionSessions/Requests/Versions、正文绑定、修订合并、AIService 和事务提交。新增工具需要重启已连接的 MCP 服务才能在客户端出现。无需 Computer Use，也无需 Agent 自己代替工作台模型生成正文。
-
-### 实现边界
-
-- `shared/types/quickRewrite.ts`、defaults/normalizer/collection 清单：兼容旧项目，增加 `quickRewriteDrafts`；SQLite 沿用通用 entity payload，无 schema 迁移。
-- `QuickRewriteDraftService`、`quickRewriteDraftStore`、根级 Provider：同目标只保留一份暂存候选，编辑合并保存；晚返回的旧写入不能清掉新编辑。复用完整数据与 bundle 的共享保存队列。
-- `useAiRewriteCandidate` 与三个编辑入口：恢复候选、使用新上下文继续改写、原文变化后保留结果并显式重新定位；不把完整 Prompt 存到候选。
-- `AiCallProgressStore`、AIService/AIHttpClient、IPC/preload：主进程只保留短期调用元数据，终态数量和保留时间有界，无正文、推理文本或密钥。
-- `AiCallProgress` 与流水线/右键菜单：仅正在运行时按作用域轮询，旧步骤结果不会冒充当前调用，旧桥接缺接口时只显示本地计时与不可用状态。
-- `agent/revision/*` 与工具定义：实现七个修订工具；复用原持久化，不新建平行修订系统。
-- `commitBundles/revisionCommitActor.ts`：集中校验正式采纳者及项目内运行/预览引用；旧的人类或模型辅助修订继续兼容。历史重放依据不可变提交，不重新套用后来的正文。
-- 失败的候选清理保留最新编辑作为恢复内容；切页回来仍可读取，不把未落盘的放弃操作伪报为已完成。
-
 ### 验收命令
 
 ```powershell
@@ -95,20 +68,15 @@ git diff --check
 F051F2A86B67CC8D9B2D01728CF038B2FBFD2E02FD1B6067EDDF54BA6130A7B9
 ```
 
-### 仍需继续的工作
+### 当时的限制
 
 - 快捷候选是每个编辑目标一份的暂存，不是另一个候选版本库。会保存原文基线与候选正文以便比对，长期大型项目仍需测量全量 AppData 保存成本。
 - 自动保存有短暂合并窗口。看到保存成功再关闭；保存失败应先重试或复制。切换数据位置前仍应处理未保存内容。
 - 调用状态不等于 token 流或模型思考过程。部分 CLI 调用只提供等待和终态；不能据此承诺真实服务商的生成速度或文风质量。
-- Agent 局部修订目前要求目标文本唯一；重复片段需给更明确范围。独立草稿可以修订，但未关联章节时不能伪造正式章节提交。
-- 正式 Agent 修订正文/版本是一笔数据库事务，预览回执另存；崩溃后重试可修复回执，不回滚后来正文。尚非跨正文、全部 Agent 日志的单一事务。
-- 项目级高风险授权、候选撤销、更多世界状态编辑、真实模型质量 A/B 仍按主计划推进。没有完成真实安装/卸载/跨版升级、签名和 GitHub 发布。
 
 ## English
 
 This preview adds durable quick-rewrite editing drafts, scoped live AI call status and seven Agent revision tools. Pending text never becomes canon automatically. Reader adoption remains a versioned RevisionCommit; Agent acknowledgement is explicitly not human approval.
-
-Candidates use the existing AppData/SQLite/JSON path and shared save queue. Progress retains only bounded metadata, never prose, prompts, reasoning or credentials. Agent revision generation reuses the existing AI service, source binding, merge and transaction paths. Restart an existing MCP connection to discover new tools.
 
 The commands above distinguish native SQLite checks, simulated failure injection and real Electron UI QA. Synthetic fixtures and loopback providers prove workflow behaviour, not paid-provider quality or speed. Full-plan completion, cross-device persistence, signed distribution and installer upgrade testing are not claimed.
 

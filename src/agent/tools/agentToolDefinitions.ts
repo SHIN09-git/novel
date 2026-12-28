@@ -21,9 +21,11 @@ const writingInputSchema = { type: 'object', additionalProperties: false, requir
       type: 'object', additionalProperties: false, required: [k], properties: { [k]: { type: 'string', minLength: 1 } }
     })) } } } }
 
+const handoffTarget = { jobId: { type: 'string', minLength: 1 }, projectId: { type: 'string', minLength: 1 } }
+
 const storageProperties = {
-  storagePath: { type: 'string', description: 'Optional SQLite or JSON storage path.' },
-  userDataPath: { type: 'string', description: 'Optional Electron userData directory.' }
+  storagePath: { type: 'string' },
+  userDataPath: { type: 'string' }
 }
 
 function schema(properties: JsonSchema, required: string[] = []): JsonSchema {
@@ -209,8 +211,8 @@ const runDiagnosticsSchema = schema({
   maxChars: { type: 'integer', minimum: 1 }
 }, ['jobId'])
 
-export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
-  { name: 'agent.listAvailableChannels', riskLevel: 'read', annotations: { readOnlyHint: true },
+const definitions: AgentToolDefinition[] = [
+  { name: 'agent.listAvailableChannels', riskLevel: 'read',
     description: 'List registered chat channels and the local Codex CLI option for a failed model step. No library read, credential disclosure, balance check or model call.',
     inputSchema: schema({}) },
   ...AGENT_CHAPTER_ACCEPTANCE_DEFINITIONS,
@@ -324,7 +326,7 @@ export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
   {
     name: 'agent.getBookContinuityReport',
     description: 'Read project-scoped continuity findings in the current manuscript: conflicts, evidence to verify, and open threads. Returns counts and a page of chapter IDs, current versions, content hashes and short quotes. No writes, full chapters, or model calls.',
-    riskLevel: 'read', annotations: { readOnlyHint: true },
+    riskLevel: 'read',
     inputSchema: { ...schema(bookContinuityProperties), anyOf: [{ required: ['projectId'] }, { required: ['project'] }] }
   },
   {
@@ -336,7 +338,7 @@ export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
   {
     name: 'agent.getChapterWorkItem',
     description: 'Resume directing a project from its persisted run. Returns the first unfinished chapter, task/draft/report read references, last verified commit, and next action. The task goal is included when preparing a new chapter; use task.read for the complete contract. Supply agentRunId when several runs are open. No writes or model calls.',
-    riskLevel: 'read', annotations: { readOnlyHint: true },
+    riskLevel: 'read',
     inputSchema: { ...schema({ projectId: { type: 'string' }, project: { type: 'string' }, agentRunId: { type: 'string' } }),
       anyOf: [{ required: ['projectId'] }, { required: ['project'] }] }
   },
@@ -361,7 +363,7 @@ export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
   {
     name: 'agent.exportManuscriptRange',
     description: 'Return current nonblank manuscript bodies in chapter order, with missingChapters for every gap. Supply an exact projectId and an inclusive window of at most 10 chapter numbers; split longer ranges into adjacent windows. Credentials are redacted. No drafts, archived chapters, or file output.',
-    riskLevel: 'read', annotations: { readOnlyHint: true },
+    riskLevel: 'read',
     inputSchema: schema({
       projectId: { type: 'string', minLength: 1 },
       fromChapter: { type: 'integer', minimum: 1 }, toChapter: { type: 'integer', minimum: 1 }
@@ -378,7 +380,7 @@ export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
   {
     name: 'agent.getDraftReviewReport',
     description: 'Read a full report for this exact draft: quality, consistency, novelty, redundancy, editorial verdict, or current HardCanon. Use the work item hash and report ID to reject replaced evidence. Does not call a model.',
-    riskLevel: 'read', annotations: { readOnlyHint: true },
+    riskLevel: 'read',
     inputSchema: { ...schema({
       projectId: { type: 'string' }, project: { type: 'string' }, jobId: { type: 'string' }, draftId: { type: 'string' },
       kind: { type: 'string', enum: [...AGENT_DRAFT_REPORT_KINDS] }, reportId: { type: 'string' }, expectedDraftContentHash: { type: 'string' }
@@ -494,27 +496,27 @@ export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
     name: 'agent.previewChapterWritingRequest',
     description: 'Free, read-only preview for a prepared handoff. Returns available reference IDs, estimated input tokens, model and a dispatch fingerprint. detail=full includes the two messages (secrets redacted).',
     riskLevel: 'read',
-    inputSchema: schema({ jobId: { type: 'string' }, writingInput: writingInputSchema, detail: { type: 'string', enum: ['compact', 'full'] },
+    inputSchema: schema({ ...handoffTarget, writingInput: writingInputSchema, detail: { type: 'string', enum: ['compact', 'full'] },
       readRefs: { type: 'array', items: { type: 'string' }, description: 'Return just these reference contents; does not change the model request.' } }, ['jobId'])
   },
   {
     name: 'agent.generateChapterDraftFromHandoff',
     description: 'Ask the configured prose model to draft with your input on an existing handoff. Omit writingInput for the default. Reusing the same handoff/input returns its work item without another model call. Review and acceptance are separate.',
     riskLevel: 'write_preview',
-    inputSchema: schema({ jobId: { type: 'string' }, agentRunId: { type: 'string' }, handoffId: { type: 'string' },
+    inputSchema: schema({ ...handoffTarget, agentRunId: { type: 'string' }, handoffId: { type: 'string' },
       expectedRequestHash: { type: 'string' }, writingInput: writingInputSchema }, ['jobId', 'agentRunId', 'handoffId'])
   },
   {
     name: 'agent.getChapterDraftHandoff',
     description: 'Read the current writing messages, formal plan, and included HardCanon IDs for an Agent-written draft.',
     riskLevel: 'read',
-    inputSchema: schema({ jobId: { type: 'string' } }, ['jobId'])
+    inputSchema: schema(handoffTarget, ['jobId'])
   },
   {
     name: 'agent.submitChapterDraft',
     description: 'Submit prose for the current handoff on the same job, then run the usual diagnostics and review. Does not accept the chapter.',
     riskLevel: 'write_preview',
-    inputSchema: schema({ agentRunId: { type: 'string' }, jobId: { type: 'string' }, handoffId: { type: 'string' },
+    inputSchema: schema({ ...handoffTarget, agentRunId: { type: 'string' }, handoffId: { type: 'string' },
       title: { type: 'string' }, body: { type: 'string' }, actorTag: actorTagSchema }, ['agentRunId', 'jobId', 'handoffId', 'title', 'body'])
   },
   {
@@ -583,3 +585,9 @@ export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
     inputSchema: schema({ agentRunId: { type: 'string' } }, ['agentRunId'])
   }
 ]
+
+// Some previews persist a decision, others only compute a diff. Only reads are
+// read-only by definition; side-effect-free previews opt in individually.
+export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = definitions.map(tool =>
+  tool.riskLevel === 'read' ? { ...tool, annotations: { readOnlyHint: true } } : tool
+)

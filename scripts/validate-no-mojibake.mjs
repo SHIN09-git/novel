@@ -1,45 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-
-const scanRoots = [
-  'README.md',
-  'ROADMAP.md',
-  'CHANGELOG.md',
-  'CONTRIBUTING.md',
-  'SECURITY.md',
-  'TESTING.md',
-  'QUICKSTART.md',
-  'PUBLIC_RELEASE_CHECKLIST.md',
-  'docs',
-  'scripts',
-  'src'
-]
-
-const ignoredDirs = new Set([
-  '.git',
-  '.electron-builder-cache',
-  'node_modules',
-  'out',
-  'release',
-  'release-fixed',
-  'tmp'
-])
+import { publicSourceFiles, isGuideFile } from './utils/public-source-files.mjs'
+import { repoRoot as root } from './utils/repo-root.mjs'
 
 const scannedExtensions = new Set(['.ts', '.tsx', '.mjs', '.cjs', '.js', '.json', '.md', '.css', '.html'])
-const publicDocFiles = new Set([
-  'README.md',
-  'ROADMAP.md',
-  'CHANGELOG.md',
-  'CONTRIBUTING.md',
-  'SECURITY.md',
-  'TESTING.md',
-  'QUICKSTART.md',
-  'PUBLIC_RELEASE_CHECKLIST.md'
-])
-
 const cleanChineseTerms = [
   '简体中文',
   '路线图',
@@ -129,31 +93,6 @@ const highConfidenceMarkers = [
   [0x9435, 0x7190]
 ].map(fromCodePoints)
 
-function walk(target, files = []) {
-  const absolute = path.join(root, target)
-  if (!fs.existsSync(absolute)) return files
-  const stat = fs.statSync(absolute)
-  if (stat.isFile()) {
-    files.push(absolute)
-    return files
-  }
-  for (const entry of fs.readdirSync(absolute, { withFileTypes: true })) {
-    if (entry.isDirectory() && ignoredDirs.has(entry.name)) continue
-    const child = path.join(target, entry.name)
-    const childAbsolute = path.join(root, child)
-    if (entry.isDirectory()) {
-      walk(child, files)
-    } else if (scannedExtensions.has(path.extname(entry.name))) {
-      files.push(childAbsolute)
-    }
-  }
-  return files
-}
-
-function relative(file) {
-  return path.relative(root, file).replace(/\\/g, '/')
-}
-
 function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
@@ -169,12 +108,13 @@ for (const term of cleanChineseTerms) {
   assert(!findMojibakeMarker(term), `validate-no-mojibake clean term list contains corrupted text: ${JSON.stringify(term)}`)
 }
 
-const files = [...new Set(scanRoots.flatMap((target) => walk(target)))]
+const files = publicSourceFiles().filter(file => isGuideFile(file) ||
+  (/^(scripts|src|docs)\//.test(file) && scannedExtensions.has(path.extname(file))))
+assert(files.includes('scripts/validate-no-mojibake.mjs'), 'Script files must be included in the UTF-8 scan')
 const failures = []
 
-for (const file of files) {
-  const rel = relative(file)
-  const buffer = fs.readFileSync(file)
+for (const rel of files) {
+  const buffer = fs.readFileSync(path.join(root, rel))
   const text = buffer.toString('utf8')
   const lines = text.split(/\r?\n/)
 
@@ -186,7 +126,7 @@ for (const file of files) {
     }
   }
 
-  if (publicDocFiles.has(rel)) {
+  if (isGuideFile(rel)) {
     assert(!buffer.slice(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), `${rel}: public docs should be UTF-8 without BOM`)
   }
 }

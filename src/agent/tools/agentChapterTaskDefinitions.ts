@@ -40,8 +40,8 @@ function schema(properties: JsonSchema, required: string[] = []): JsonSchema {
     type: 'object',
     additionalProperties: false,
     properties: {
-      storagePath: { type: 'string', description: 'Optional SQLite or JSON storage path.' },
-      userDataPath: { type: 'string', description: 'Optional Electron userData directory.' },
+      storagePath: { type: 'string' },
+      userDataPath: { type: 'string' },
       ...properties
     },
     required

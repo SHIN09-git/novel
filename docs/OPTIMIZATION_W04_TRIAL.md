@@ -16,18 +16,6 @@
 | 返回阅读 | 按项目保存本次窗口的章节与段落锚点；前文长度变化后按文本恢复，缺失或重复时回到该章附近 |
 | 正式应用与撤销 | 阅读页继续走 RevisionCommitBundle 与版本链；章节文本区先更新编辑草稿，再走既有保存流程 |
 
-### 代码边界
-
-- `components/aiRewriteResultModel.ts`：选区合法性、候选范围识别、精确替换与重新定位。
-- `components/useAiRewriteCandidate.ts`、`AiRewriteResultPanel.tsx`：共享候选生命周期、取消、继续改写、对比与明确应用。
-- `AiRewriteTextArea.tsx`、`reading/useReaderAiRewrite.ts`：接入共享候选，保留既有 AI 服务和正式修订提交链路。
-- `ReadingView.tsx`、`reading/useReaderNavigation.ts`、`readerPosition.ts`、`readerText.ts`、`ReaderChapterArticle.tsx`：阅读锚点、编辑基线、保存状态和当前选区。
-- `RevisionRequestRelocationService.ts`、`revision/revisionRequestRelocationActions.ts`、`useRevisionRequestRelocation.ts`、修订页相关组件及 `types/revision.ts`：旧请求重新定位及来源追踪。
-- `styles/components.css`、`styles/features/revision-diff.css`、`styles/views/reader.css`：非模态候选面板、共享对比样式、紧凑窗口与独立阅读滚动。
-- `scripts/run-tests.mjs`、三份专项脚本与 `scripts/utils/qa-reading-rewrite.mjs`：确定性回归及隔离 Electron 操作验证。
-
-没有新增远程检测调用，没有改 PromptBuilder、生产主流程、SQLite schema 或真实项目数据。
-
 ### 验证方式
 
 最终结果：`typecheck`、全部 **111 组**验证、生产构建、包内 smoke 均通过；生产预览与包内 EXE 各完成 **23 条**真实 UI 检查、**20 张**截图。中文扫描覆盖 578 个文件，公开发布检查 31 项通过，`git diff --check` 无错误。窗口检查包含 1440×900、1280×720 和阅读/候选的 1024×720。

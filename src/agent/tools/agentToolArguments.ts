@@ -37,6 +37,15 @@ export function requiredString(args: Record<string, unknown>, key: string): stri
   return value
 }
 
+export function handoffJobId(data: Pick<AppData, 'chapterGenerationJobs'>, args: Record<string, unknown>): ID {
+  const jobId = requiredString(args, 'jobId')
+  if (args.projectId !== undefined && requiredString(args, 'projectId') !==
+      data.chapterGenerationJobs.find(job => job.id === jobId)?.projectId) {
+    throw new Error('projectId 与正文交接任务不匹配。')
+  }
+  return jobId
+}
+
 export function requiredPositiveInteger(
   args: Record<string, unknown>,
   key: string,

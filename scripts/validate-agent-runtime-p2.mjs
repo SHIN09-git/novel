@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -12,10 +11,6 @@ const outDir = join(root, 'tmp', 'agent-runtime-p2-test')
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
-}
-
-function read(relativePath) {
-  return readFileSync(join(root, relativePath), 'utf-8')
 }
 
 async function bundle(entryPoint, outfileName) {
@@ -321,7 +316,7 @@ async function runCli(args, expectedCode = 0) {
         reject(new Error(`CLI exited ${code}: ${stderr || stdout}`))
         return
       }
-      resolvePromise({ stdout, stderr, json: JSON.parse(stdout) })
+      resolvePromise({ stdout, stderr, json: JSON.parse(code === 0 ? stdout : stderr) })
     })
   })
 }
@@ -329,25 +324,8 @@ async function runCli(args, expectedCode = 0) {
 await rm(outDir, { recursive: true, force: true })
 await mkdir(outDir, { recursive: true })
 
-const agentTypes = read('src/shared/types/agent.ts')
-const appDataTypes = read('src/shared/types/appData.ts')
-const defaults = read('src/shared/defaults/index.ts')
-const normalizer = read('src/shared/normalizers/appData.ts')
-const cli = read('src/agent/cli.ts')
-const runTests = read('scripts/run-tests.mjs')
-const plan = read('docs/AGENT_RUNTIME_PLAN.md')
-
-assert(agentTypes.includes('AgentActionPreview'), 'AgentActionPreview type must exist.')
-assert(appDataTypes.includes('agentActionPreviews: AgentActionPreview[]'), 'AppData must include agentActionPreviews.')
-assert(defaults.includes('agentActionPreviews: []'), 'EMPTY_APP_DATA must default agentActionPreviews to [].')
-assert(normalizer.includes('normalizeAgentActionPreview'), 'normalizeAppData must normalize agentActionPreviews.')
-assert(cli.includes("case 'continue'"), 'Agent CLI must expose continue command.')
-assert(cli.includes('record-acceptance-decision'), 'Agent CLI must expose record-acceptance-decision command.')
-assert(read('src/agent/AgentDecisionService.ts').includes('noveltyAuditResult'), 'AgentDecisionService must inspect novelty risk.')
-assert(!/batchDraft|batch-draft|batchChapterDraft/i.test(plan + cli), 'P2 must not introduce one-shot multi-chapter drafting.')
-assert(runTests.includes('validate-agent-runtime-p2.mjs'), 'npm test must include P2 agent validation.')
-
 const { normalizeAppData } = await bundle('src/shared/normalizers/appData.ts', 'normalizer.mjs')
+assert(normalizeAppData({}).agentActionPreviews.length === 0, 'Legacy libraries must start without action previews.')
 const { draftContentHash } = await bundle('src/services/DraftDiagnosticBindingService.ts', 'draft-binding.mjs')
 const { AgentRunService } = await bundle('src/agent/AgentRunService.ts', 'agent-run-service.mjs')
 const { AgentDecisionService } = await bundle('src/agent/AgentDecisionService.ts', 'agent-decision-service.mjs')
@@ -386,7 +364,19 @@ assert(prepared.agentRun.mode === 'multi_chapter', 'Sequential chapter run shoul
 assert(prepared.agentRun.targetChapterOrders.join(',') === '2,3,4,5,6', 'Sequential run should record all target chapter orders.')
 assert(prepared.agentRun.createdJobIds.length === 1, 'Sequential run must only create the current chapter job.')
 assert(prepared.job.targetChapterOrder === 2, 'Sequential run should start with the first target chapter.')
-assert(prepared.warning.includes('one complete chapter workflow'), 'Sequential run warning should explain per-chapter workflow.')
+const previousJobs = new Set(fixture.chapterGenerationJobs.map(job => job.id))
+const additions = prepared.appData.chapterGenerationJobs.filter(job => !previousJobs.has(job.id))
+assert(additions.length === 1 && additions[0].id === prepared.job.id, 'Only the current job may be persisted.')
+for (const targetChapterOrder of [3, 6]) {
+  let refusal
+  try {
+    AgentRunService.prepareSingleChapterRun({
+      appData: prepared.appData, projectId: 'project-1', agentRunId: prepared.agentRun.id, targetChapterOrder
+    })
+  } catch (error) { refusal = error }
+  assert(refusal?.message.includes(`第 ${targetChapterOrder} 章`) && refusal.message.includes('第 2 章'),
+    'Both next and distant targets must identify the uncommitted chapter blocking this batch.')
+}
 
 const goodRecommendation = AgentDecisionService.buildAcceptanceRecommendation(fixture, 'job-1')
 assert(goodRecommendation.recommendation === 'accept', 'Passing diagnostics should recommend accept.')
@@ -482,6 +472,14 @@ assert(!rawPassWithRequiredFix.issues.some((issue) => issue.severity === 'high')
 assert(rawPassWithRequiredFix.pass === false, 'A newly generated report with required fixes must not raw-pass.')
 
 const fixturePath = join(outDir, 'novel-director-data.json')
+const catalog = (await runCli(['help', '--tools', '--storage', fixturePath])).json.data
+assert(catalog.every(t => t.name && t.riskLevel && !t.inputSchema), 'Request tool names without expanding every schema.')
+const selected = (await runCli(['help', '--name', 'agent.createRevisionRequest', '--storage', fixturePath])).json.data
+assert(catalog.some(t => t.name === selected.name && t.riskLevel === selected.riskLevel), 'Selected tool must match the catalog.')
+assert(selected.inputSchema.properties.selections && selected.inputSchema.required.includes('expectedSourceHash'),
+  'Tool help exposes the current selection contract without opening a library.')
+assert(!(await runCli(['help', '--name', 'agent.unknown'], 1)).json.ok, 'Unknown tool help must fail.')
+assert(await readFile(fixturePath).then(() => false, e => e.code === 'ENOENT'), 'Discovery must not initialize the storage path.')
 await writeFile(fixturePath, JSON.stringify(fixture, null, 2), 'utf-8')
 const continueCli = await runCli(['continue', '--storage', fixturePath, '--project-id', 'project-1', '--start-chapter', '2', '--chapters', '5'])
 assert(continueCli.json.data.agentRun.targetChapterOrders.length === 5, 'CLI continue should record all requested target chapters.')

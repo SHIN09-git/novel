@@ -11,7 +11,7 @@
 
 - Agent 可在正式章节计划就绪后接手写正文，交稿后继续使用工作台审稿和质量门禁。模型步骤失败可为本次任务切换登记通道，无需修改全局设置或重写已保存的正文。
 - 逐章采纳、定名和处理明确选中的候选可在一次预览后一起提交。跨章精校可参考同批次的相邻候选；局部勘误只审改动，机械硬规则仍核对全章。
-- 新增正文预检、连续章段导出、写景季节提示筛选和可选的交稿署名。详见 [Agent 工具说明](./docs/AGENT_TOOL_API.md)。
+- 新增正文预检、连续章段导出、写景季节提示筛选和可选的交稿署名。
 
 ### 0.1.6-preview.22.1 - 按环节设置推理强度
 
@@ -28,7 +28,7 @@
 
 - 超过字数上限的可读草稿会保留；有明确证据的截断片段不能采纳。作者可对成稿核查禁词、角色动作，并决定哪些确证违规必须先修。
 - 工作台新增全书进度、缺章与跨章核对；角色卡可按章核对已确认余额，不用旧卡上的钱数覆盖新账。
-- 可按书查看模型用量、设置价目并在请求前预估费用。剧情导向支持 1–30 章，批量改名先预览、不改正文。详见[长篇修复说明](./docs/LONG_NOVEL_COMPLETION_REPAIR_PLAN.md)。
+- 可按书查看模型用量、设置价目并在请求前预估费用。剧情导向支持 1–30 章，批量改名先预览、不改正文。详见[发行验收记录](./docs/RELEASE_ARTIFACTS.md)。
 
 ### 0.1.6-preview.19 - 重复计算与修订指令精简
 
@@ -113,7 +113,7 @@
 - Agent 可以读写角色九项字段、动态状态、伏笔、时间线、HardCanon 和剧情导向；预览、变更前后和操作来源保留为项目记录，不自动把模型建议变成设定。
 - 任务修改复用桌面编辑逻辑，保存独立的新运行并返回继续执行入口，不调用模型、不覆盖旧草稿和快照。
 - 明确采纳绑定当前正文、报告和目标章节；获授权的导演可以不同意失败报告或选择未审稿采纳，但不能伪造通过。正式写入和重复重试沿用事务与版本链。
-- Agent 页可读取最新数据，供作者接手；授权不随项目 JSON 导入导出迁移。操作说明见 [项目授权指南](./docs/AGENT_PROJECT_AUTHORIZATION.md)。
+- Agent 页可读取最新数据，供作者接手；授权不随项目 JSON 导入导出迁移。操作说明见 [项目授权指南](./README.md#codex-接入与授权)。
 
 本地包与验收状态以匹配版本的 `release/BUILD_INFO.json` 为准，不代表已经上传 GitHub。
 
@@ -243,7 +243,7 @@
 ### 0.1.6-preview.23 - The Handoff
 
 - Hand a planned chapter to an Agent for prose, then resume the usual review and quality gate. Retry a failed model step on another registered channel without rewriting the draft or changing global settings.
-- Commit a reviewed draft, its final title and explicit candidate decisions together. Revision batches can review staged neighbours and scoped corrections. See the [Agent tool guide](./docs/AGENT_TOOL_API.md) for preflight, range export and attribution.
+- Commit a reviewed draft, its final title and explicit candidate decisions together. Revision batches can review staged neighbours and scoped corrections.
 
 ### 0.1.6-preview.22.1 - Per-role reasoning effort
 
@@ -330,7 +330,7 @@ Full AppData saves now write only changed entities within the existing revision-
 - Read and edit character cards, states, foreshadowing, timeline, HardCanon and story direction with explicit previews and persisted before/after receipts.
 - Task edits reuse the desktop service and create a separate idle job without calling a model or replacing existing artifacts.
 - Accept exact current prose with its actual review status; authorized director disagreement does not falsify a failed report. Transactional versions and idempotent retries remain intact.
-- Reload shared data from the Agent page for author handoff. Grants remain local to the application profile, outside story exports. See the [authorization guide](./docs/AGENT_PROJECT_AUTHORIZATION.md).
+- Reload shared data from the Agent page for author handoff. Grants remain local to the application profile, outside story exports. See the [authorization guide](./README.md#codex-access).
 
 Local artifact status is recorded in the matching `release/BUILD_INFO.json`; no GitHub publication is implied.
 

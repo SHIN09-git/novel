@@ -14,30 +14,6 @@
 
 编辑中的任务不会自动保存。切换“任务书/草稿”标签保留本地输入；切换运行前会询问是否放弃。任务未保存时，生成、重试和跳过不会偷偷使用旧要求，章号/快照配置暂时锁定。保存失败仍保留输入，可以继续修改或重试。
 
-### 复用边界
-
-- 作者任务仍是本次运行的明确要求，沿用现有 PromptBuilder、需求规划、预算选择和计划后二次补全，不另造简化 Prompt。
-- 文风/篇幅分支冻结原事实上下文，不自动把期间新增资料混进来；需要最新资料时另建任务。历史报告可查看，但不作为新运行的通过结果。
-- 手动快照不被改写；在快照任务上改要求，需明确同意另建自动上下文。原快照继续保留。
-- 新准备上下文时，排队保存发现同项目相关资料已变化，会保留编辑并提示再次保存，不悄悄提交过期事实。无关项目变化不构成冲突。
-- 从旧运行派生时保留原模型配置和输出上限；仅增加目标字数不会暗中切模型或提高模型上限。
-- 首章旧运行没有独立任务快照时，不复用可能混入后期事实的上下文。
-
-### 实现范围
-
-| 文件/模块 | 目的 |
-| --- | --- |
-| `ChapterTaskEditService`、`chapterTaskEdit/prepareTaskContext` | 分类任务影响、派生新运行、复用或重建上下文，保存时不调用模型 |
-| `chapterTaskEdit/contextSourceBinding` | 保存队列内验证新上下文的数据来源，签名不写入历史 |
-| `shared/types/generation`、`normalizers/generation/appData` | 任务编辑来源和恢复步骤；旧数据默认空编辑记录 |
-| `GenerationPipelineView`、`useChapterTaskEditing`、`useSelectedPipelineJob`、`usePipelinePrimaryAction` | 编辑、快照、生成与重试接线；专用 bundle 保存透传 |
-| `PipelineTaskEditor`、`PipelineCurrentArtifactPanel`、`PipelineConfigPanel`、相关样式 | 九字段表单、未保存提醒、隐藏保留输入、窄窗口布局 |
-| `ChapterTaskContractService`、三个 `chapterTaskContract*` 工具 | 只把明确字数/字面约束作为本地硬检查，情节语义与软建议留给审阅 |
-| `main/ipc/aiChatValidation` | 修复普通 HTTP 模型被未使用的空 Codex CLI 配置阻断；CLI 自身配置仍严格验证 |
-| 新验证脚本和真实 Electron QA helper | 事务回读、故障注入、任务复用、页面保存/切换/重试 |
-
-专用链路沿用 `GenerationPipelineView -> usePipelineRunner / useChapterTaskEditing -> useAppData -> preload / IPC -> StorageService`。每次 bundle 是短事务，不是整章生成长事务；JSON fallback、共同保存队列和 revision 校验继续使用。专用接口失败不通过普通保存绕过校验，只有旧桥缺少方法时才走兼容路径。
-
 ### 验证与复现
 
 ```powershell
@@ -75,9 +51,5 @@ QA 使用仓库 `tmp/` 下的隔离 SQLite、虚构任务和仅监听回环地�
 ## English
 
 Preview.6 finishes the first narrowed priority: editable chapter tasks and transaction-backed run checkpoints. Edit nine task fields in the pipeline task tab, save a separate idle run without an AI call, then explicitly generate. Style-only edits can reuse a complete prior plan and frozen fact slice; length edits update budget metadata; plot edits prepare fresh needs and context. Missing history, oversized prompts and legacy opening-chapter context fall back to fresh preparation.
-
-Manual snapshots stay unchanged. New runs never inherit old draft/report acceptance. Unsaved input survives artifact-tab switches; generation, retry and skip require saved input. Snapshot and target changes select a new task instead of launching a previously selected automatic run. A fresh-context save rejects changed relevant source data after queueing; unrelated projects do not invalidate it.
-
-The shared bundle queue, short SQLite transactions, JSON fallback and revision checks remain in use. Deterministic contract checks now separate literal author constraints from uncertain story semantics and suggestions. HTTP providers no longer reject unused blank Codex CLI settings; the CLI provider still validates them.
 
 Typecheck, all 124 validation scripts and production build passed. The production Electron task journey passed 9 checks with 5 screenshots: no AI requests during editing or saving, then one plan request and two prose attempts across an explicit generation and retry. All requests carried the saved task and frozen model; completed upstream steps were preserved. Tests use isolated native SQLite and a loopback stub, not paid generation or user data. Windows Preview.6 packaging and startup smoke passed on September 6; the actual unpacked application passed 53 journeys with 31 screenshots. Installer lifecycle and GitHub publication are not claimed.

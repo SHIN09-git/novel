@@ -1,12 +1,13 @@
 export type JsonSchema = Record<string, unknown>
 
-export interface AgentToolDefinition {
-  name: string
+export type AgentToolDefinition = {
+  name: `agent.${string}`
   description: string
   inputSchema: JsonSchema
-  riskLevel: 'read' | 'write_preview' | 'write_commit'
-  annotations?: { readOnlyHint: true }
-}
+} & (
+  | { riskLevel: 'read' | 'write_preview'; annotations?: { readOnlyHint: true } }
+  | { riskLevel: 'write_commit'; annotations?: never }
+)
 
 export interface AgentToolCallInput {
   name: string

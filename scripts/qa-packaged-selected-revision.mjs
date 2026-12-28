@@ -203,6 +203,12 @@ async function exercise(journey, db, storagePath, model, grantId) {
   await denied('otherCandidatesDiffRefused', () => preview('wrong-diff', { ...firstReport, expectedSelectionDiffHash: altDiff }), diffReason)
   const firstPreview = await preview('first-preview', { ...firstReport, expectedSelectionDiffHash: seen })
   assert.equal(firstPreview.preview.status, 'pending')
+  await journey.authority.revokeLibrary()
+  await denied('revokedGrantCannotBeReplacedWithSelfConfirmation', () => call('applyApprovedRevisionCommit', {
+    agentRunId: 'run', previewId: firstPreview.preview.id, expectedPreviewHash: firstPreview.previewHash, confirm: true
+  }), error => error.code === 'AGENT_AUTHORIZATION_REQUIRED')
+  const renewed = await journey.authority.grantLibrary()
+  assert(renewed.id && renewed.id !== grantId)
   const failed = await review('gate-failed')
   assert.equal(failed.passed, false)
   await denied('failedGateCommitPreviewRefused', () => preview('failed-preview', { expectedQualityGateReportId: failed.reportId,
@@ -253,7 +259,7 @@ async function exercise(journey, db, storagePath, model, grantId) {
   assert.equal(receipt.revisionVersionId, v.version.id)
   assert.equal(receipt.qualityGateReportId, finalPass.reportId)
   assert.equal(receipt.consistencyReviewReportId, evidence.consistencyReviewReport.id)
-  assert.equal(receipt.actor.authorizationGrantId, grantId)
+  assert.equal(receipt.actor.authorizationGrantId, renewed.id)
   assert.equal(receipt.actor.actionPreviewId, p.preview.id)
   assert(receipt.beforeText === source && receipt.afterText === expected)
   assert(d.chapters.find(c => c.id === 'chapter').body === expected)

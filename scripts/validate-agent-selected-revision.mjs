@@ -211,6 +211,18 @@ await withRevisionLab(async fixture => {
     assert.deepEqual(ids(h), [h.revise, reviewerModel])
   })
 
+  await check('self-confirmation cannot replace authorization revoked after a reviewed selection preview', async h => {
+    const v = await pending(h)
+    const { selectionDiffHash } = await h.diff(v)
+    const review = await h.review(v, 'passed')
+    assert.equal(review.passed, true)
+    const p = await h.preview(v, { expectedSelectionDiffHash: selectionDiffHash, expectedQualityGateReportId: review.reportId })
+    await h.revoke()
+    await refusesWithoutWrite(h, 'revoked selection', () => h.apply(p, { confirm: true }),
+      error => error.code === 'AGENT_AUTHORIZATION_REQUIRED')
+    assert.deepEqual(ids(h), [h.revise, reviewerModel])
+  })
+
   await check('another candidate\'s real diff hash and a subsequently failed review cannot authorize a commit', async h => {
     const v = await pending(h)
     const { selectionDiffHash } = await h.diff(v)

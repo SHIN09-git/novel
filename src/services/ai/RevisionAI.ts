@@ -75,11 +75,14 @@ export class RevisionAI {
         fallback, undefined, undefined, { ...requestControl, phase: 'revision' })
     }
     const sparse = supportsSparseRevision(request)
+    const preserveParagraphs = request.type === 'reduce_ai_tone'
 
     return this.client.requestJson(
       system.content,
       user.content,
-      sparse ? value => ensureRevisionResult(expandSparseRevision(value, request.fullChapterText, request.type === 'reduce_ai_tone')) : ensureRevisionResult,
+      sparse || preserveParagraphs
+        ? value => ensureRevisionResult(expandSparseRevision(value, fallbackText, preserveParagraphs, request.fullChapterText))
+        : ensureRevisionResult,
       fallback,
       undefined,
       sparse ? validateSparseRevision : validateRevisionResultSchema,

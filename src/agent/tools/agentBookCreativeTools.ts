@@ -1,5 +1,7 @@
 import { AgentAuthorizationService } from '../../main/services/AgentAuthorizationService'
-import { bookReferenceEdit, editStoryBible, STAGE_SUMMARY_FIELDS, STORY_BIBLE_FIELDS, type BookReferenceChange } from '../../services/BookReferenceEditService'
+import {
+  bookReferenceEdit, editStoryBible, STAGE_CHAPTER_FIELDS, STAGE_SUMMARY_FIELDS, STORY_BIBLE_FIELDS, type BookReferenceChange
+} from '../../services/BookReferenceEditService'
 import { decisionFingerprint } from '../../services/candidateDecisionPrimitives'
 import { PROJECT_TEXT_FIELDS as projectFields } from '../../services/LibraryProjectService'
 import { assertProjectWritable } from '../../services/ProjectLifecycleService'
@@ -14,18 +16,33 @@ const text = { type: 'string' }
 const identifier = { type: 'string', minLength: 1 }
 const storage = { storagePath: identifier, userDataPath: identifier }
 const projectScope = { projectId: identifier, project: identifier }
+const editable = { story_bible: STORY_BIBLE_FIELDS, stage_summary: STAGE_SUMMARY_FIELDS }
 const editProperties = {
   ...projectScope, operationId: identifier, reason: identifier,
-  entity: { enum: ['story_bible', 'stage_summary'] }, summaryId: identifier, restoreOperationId: identifier,
-  patch: { type: 'object', description: 'Partial saved reference fields; do not supply patch when restoring a previous operation.',
-    'x-editable-fields': { story_bible: STORY_BIBLE_FIELDS, stage_summary: STAGE_SUMMARY_FIELDS } }
+  entity: { enum: Object.keys(editable) }, summaryId: identifier, restoreOperationId: identifier,
+  patch: { type: 'object', minProperties: 1, additionalProperties: text,
+    properties: Object.fromEntries(STAGE_CHAPTER_FIELDS.map(key => [key, { type: 'integer', minimum: 1 }])),
+    'x-editable-fields': editable }
+}
+const editShape = {
+  oneOf: [
+    { required: ['entity', 'patch'], properties: {
+      entity: { const: 'story_bible' }, summaryId: false, restoreOperationId: false,
+      patch: { type: 'object', propertyNames: { enum: editable.story_bible } }
+    } },
+    { required: ['entity', 'patch'], properties: {
+      entity: { const: 'stage_summary' }, restoreOperationId: false,
+      patch: { type: 'object', propertyNames: { enum: editable.stage_summary } }
+    }, anyOf: [{ required: ['summaryId'] }, { properties: { patch: { type: 'object', required: STAGE_CHAPTER_FIELDS } } }] },
+    { required: ['restoreOperationId'], properties: { entity: false, patch: false, summaryId: false } }
+  ]
 }
 function schema(properties: JsonSchema, required: string[] = [], extra: JsonSchema = {}): JsonSchema {
   return { type: 'object', additionalProperties: false, properties: { ...storage, ...properties }, required, ...extra }
 }
 
 export const AGENT_BOOK_CREATIVE_TOOL_DEFINITIONS: AgentToolDefinition[] = [
-  { name: 'agent.listBookCreationSlots', riskLevel: 'read', annotations: { readOnlyHint: true },
+  { name: 'agent.listBookCreationSlots', riskLevel: 'read',
     description: 'List unused one-book reservations authorized in the desktop book list. Does not grant access or create a book.', inputSchema: schema({}) },
   { name: 'agent.createProject', riskLevel: 'write_commit',
     description: 'Open a new book with library management rights (omit projectId), or use a one-book reservation. The author grant continues to cover the created book. Reuse operationId to replay.',
@@ -33,15 +50,12 @@ export const AGENT_BOOK_CREATIVE_TOOL_DEFINITIONS: AgentToolDefinition[] = [
       ...Object.fromEntries(projectFields.slice(1).map(field => [field, text])),
       storyBible: { type: 'object', properties: Object.fromEntries(STORY_BIBLE_FIELDS.map(field => [field, text])), additionalProperties: false }
     }, ['operationId', 'reason', 'name']) },
-  { name: 'agent.previewBookReferenceEdit', riskLevel: 'read', annotations: { readOnlyHint: true },
-    description: 'Preview a Story Bible update, stage-summary create/update or inverse of a recorded edit. For restore pass restoreOperationId instead of entity/patch; later edits are never replaced implicitly.',
-    inputSchema: schema(editProperties, ['operationId', 'reason'], {
-      oneOf: [{ required: ['entity', 'patch'], not: { required: ['restoreOperationId'] } },
-        { required: ['restoreOperationId'], not: { anyOf: [{ required: ['entity'] }, { required: ['patch'] }, { required: ['summaryId'] }] } }]
-    }) },
+  { name: 'agent.previewBookReferenceEdit', riskLevel: 'read',
+    description: 'Preview a Story Bible change, stage-summary edit or undo. Later edits are never replaced implicitly.',
+    inputSchema: schema(editProperties, ['operationId', 'reason'], editShape) },
   { name: 'agent.applyBookReferenceEdit', riskLevel: 'write_commit',
     description: 'Apply an exact Book Reference preview under the author grant. Writes the saved text and its before/after receipt together; no model call.',
-    inputSchema: schema({ ...editProperties, expectedFingerprint: identifier }, ['operationId', 'reason', 'expectedFingerprint']) }
+    inputSchema: schema({ ...editProperties, expectedFingerprint: identifier }, ['operationId', 'reason', 'expectedFingerprint'], editShape) }
 ]
 
 function checkFields(args: Record<string, unknown>, properties: JsonSchema) {

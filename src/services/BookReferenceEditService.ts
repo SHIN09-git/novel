@@ -6,8 +6,9 @@ export const STORY_BIBLE_FIELDS = [
   'worldbuilding', 'corePremise', 'protagonistDesire', 'protagonistFear', 'mainConflict',
   'powerSystem', 'bannedTropes', 'styleSample', 'narrativeTone', 'immutableFacts'
 ] as const satisfies readonly (keyof StoryBible)[]
+export const STAGE_CHAPTER_FIELDS = ['chapterStart', 'chapterEnd'] as const
 export const STAGE_SUMMARY_FIELDS = [
-  'chapterStart', 'chapterEnd', 'compressedPlotSummary', 'irreversibleChanges',
+  ...STAGE_CHAPTER_FIELDS, 'compressedPlotSummary', 'irreversibleChanges',
   'endingCarryoverState', 'emotionalAftertaste', 'pacingState'
 ] as const satisfies readonly (keyof StageSummary)[]
 type ReferenceEntity = 'story_bible' | 'stage_summary'
@@ -47,7 +48,7 @@ export function editStoryBible(base: StoryBible | null, projectId: string, patch
 }
 
 function editStageSummary(base: StageSummary | null, projectId: string, id: string, patch: Record<string, unknown>, at: string): StageSummary {
-  verifyPatch(patch, STAGE_SUMMARY_FIELDS, ['chapterStart', 'chapterEnd'])
+  verifyPatch(patch, STAGE_SUMMARY_FIELDS, STAGE_CHAPTER_FIELDS)
   if (!base && (patch.chapterStart === undefined || patch.chapterEnd === undefined)) {
     throw new Error('创建阶段摘要需要 chapterStart、chapterEnd。')
   }

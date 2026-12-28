@@ -1,4 +1,5 @@
 import type { RevisionGenerationRequest } from '../../shared/types'
+import { preserveToneLayout } from '../revision/toneLayout'
 import { validateRevisionResultSchema, type AISchemaValidator } from './AISchemaValidator'
 import { asObject } from './responseNormalizers/primitives'
 
@@ -40,9 +41,13 @@ export const validateSparseRevision: AISchemaValidator = value => {
 }
 
 /** Apply every anchor against the same source version, never against an earlier replacement. */
-export function expandSparseRevision(value: unknown, source: string, preserveParagraphs = false): unknown {
+export function expandSparseRevision(value: unknown, source: string, preserveParagraphs = false, chapter = source): unknown {
   const obj = asObject(value)
-  if (!('edits' in obj)) return value
+  if (!('edits' in obj)) {
+    return preserveParagraphs && typeof obj.revisedText === 'string'
+      ? { ...obj, revisedText: preserveToneLayout(source, obj.revisedText, chapter) }
+      : value
+  }
   const fail = (): never => { throw new Error('AI 返回结构不符合修订合约：替换片段必须在底稿中唯一、互不重叠且不跨行。未应用任何修改。') }
   if (!Array.isArray(obj.edits) || 'revisedText' in obj) return fail()
   const spans = obj.edits.map(edit => {
@@ -61,11 +66,5 @@ export function expandSparseRevision(value: unknown, source: string, preservePar
   }
   const revisedText = parts.join('') + source.slice(cursor)
   if (!revisedText.trim()) return fail()
-  if (preserveParagraphs) {
-    const originalLines = source.split(/\r\n|[\r\n]/u)
-    if (revisedText.split(/\r\n|[\r\n]/u).some((line, i) => Boolean(line.trim()) !== Boolean(originalLines[i].trim()))) {
-      throw new Error('AI 返回结构不符合去 AI 味合约：不能删除原文段落。未应用任何修改。')
-    }
-  }
-  return { ...obj, revisedText }
+  return { ...obj, revisedText: preserveParagraphs ? preserveToneLayout(source, revisedText) : revisedText }
 }

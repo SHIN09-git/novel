@@ -20,7 +20,7 @@ export function chapterTitleDefinitions(schema: (properties: JsonSchema, require
     { name: apply, riskLevel: 'write_commit', inputSchema: schema({ ...action, expectedRevision: str, expectedPreviewHash: str },
       [...Object.keys(action), 'expectedRevision', 'expectedPreviewHash']),
       description: 'Commit the exact preview (previewHash as expectedPreviewHash) under one current manage_chapters grant covering every chapter. Reuse the operationId and original preview on retry. Title changes and receipt are atomic.' },
-    { name: history, riskLevel: 'read', annotations: { readOnlyHint: true },
+    { name: history, riskLevel: 'read',
       inputSchema: schema({ projectId: str, chapterId: str, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['projectId']),
       description: 'Read official title rename receipts, newest first. Filter by chapterId to see just its old and new titles, without reading prose.' }
   ]

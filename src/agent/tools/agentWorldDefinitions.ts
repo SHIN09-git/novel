@@ -29,7 +29,7 @@ const hardCanonCheck = {
       properties: { kind: { const: 'literal' }, mode: { enum: ['terms', 'latin'] }, terms: words, exceptions: words,
         maxPerChapter: limit, maxPerBook: limit, ...checkScope },
       required: ['kind', 'mode', 'terms', 'enforcement'],
-      allOf: [{ if: { properties: { mode: { const: 'terms' } } }, then: { properties: { terms: { minItems: 1 } } } }]
+      allOf: [{ if: { properties: { mode: { const: 'terms' } } }, then: { properties: { terms: { type: 'array', minItems: 1 } } } }]
     },
     {
       type: 'object', additionalProperties: false,

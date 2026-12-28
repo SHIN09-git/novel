@@ -135,7 +135,8 @@ export async function withRevisionLab(run) {
           assert.equal(result.ok, true)
           return result.data
         }
-        const grant = await new api.AgentAuthorizationService(userDataPath).grant({ projectId, storagePath,
+        const authority = new api.AgentAuthorizationService(userDataPath)
+        const grant = await authority.grant({ projectId, storagePath,
           actions: options.draft ? ['apply_revision', 'accept_draft', 'accept_unreviewed_draft'] : ['apply_revision'], chapterStart: 1, chapterEnd: 1 })
         const target = options.draft ? { draftId: 'draft' } : { chapterId }
         const { currentSource } = await call('getRevisionSessions', target)
@@ -152,7 +153,7 @@ export async function withRevisionLab(run) {
         const apply = (p, extra = {}) => call('applyApprovedRevisionCommit', { agentRunId, previewId: p.preview.id,
           expectedPreviewHash: p.previewHash, ...extra })
         await check({ requests, model, revise, snapshot, edit, sql, call, request, generate, diff, review, preview, apply,
-          bound, versionArgs, grant, storagePath })
+          bound, versionArgs, grant, storagePath, revoke: () => authority.revoke(grant.id, storagePath, projectId) })
       } finally {
         globalThis.fetch = originalFetch
         await endpoint.close()

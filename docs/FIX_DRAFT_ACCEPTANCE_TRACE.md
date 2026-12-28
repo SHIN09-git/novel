@@ -10,12 +10,7 @@
 
 隔离样本已复现同样的 `GenerationRunTrace ... is immutable and cannot be replaced with different content`：运行时 Prompt block 没有 `sourceIds`、`compressed`、`forced`、`omittedReason`，读取后分别补为 `[]`、`false`、`false`、`null`。正文、报告和实际上下文均未改变。
 
-### 修复范围
-
-- 构建章节提交时，使用既有 normalizer 统一 trace、质量、一致性和冗余报告的表示形式。
-- 校验端对从数据库推导的预期记录使用同样的 normalizer；收到的提交仍须严格相等，不能借标准化掩盖篡改。
-- 只允许采纳本身已有的章节关联、最新匹配报告关联、过期 Novelty 脱离和提交时间变化。不删除旧报告，不伪造通过，不自动接受记忆候选。
-- 不改数据库 schema，不批量迁移作者数据，不需要重新生成已有草稿。已保存的历史提交继续按原回执验证并幂等重放。
+这次修复没有改动数据库结构，也不需要重新生成草稿。已保存的历史提交仍按原回执验证，可以安全重试。
 
 ### 验证
 

@@ -59,8 +59,18 @@ try {
   const stdout = run([join(archive, 'out', 'agent', 'server.mjs')], { ELECTRON_RUN_AS_NODE: '1' }, messages)
   const responses = new Map(stdout.trim().split(/\r?\n/).map(line => { const r = JSON.parse(line); assert(!r.error); return [r.id, r.result] }))
   assert.equal(responses.get(1).serverInfo.name, 'novel-director-agent-tools')
-  const list = new Map(responses.get(2).tools.map(t => [t.name, t.inputSchema]))
+  const tools = responses.get(2).tools
+  const list = new Map(tools.map(t => [t.name, t.inputSchema]))
+  assert.equal(list.size, tools.length)
+  const readOnly = tools.filter(t => t.annotations?.readOnlyHint).map(t => t.name)
+  for (const tool of ['agent.getChapterWorkItem', 'agent.previewChapterWritingRequest', 'agent.getRevisionSelectionDiff']) {
+    assert(readOnly.includes(tool))
+  }
+  assert(!readOnly.includes('agent.applyApprovedRevisionCommit'))
   const properties = name => list.get('agent.' + name).properties
+  for (const name of ['previewChapterWritingRequest', 'generateChapterDraftFromHandoff', 'getChapterDraftHandoff', 'submitChapterDraft']) {
+    assert.equal(properties(name).projectId.minLength, 1)
+  }
   assert(properties('previewChapterWritingRequest').writingInput.properties.mode.enum.includes('compose'))
   assert(properties('generateChapterDraftFromHandoff').expectedRequestHash)
   assert(properties('createRevisionRequest').selections.items.properties.keep)
@@ -74,7 +84,8 @@ try {
   assert.equal(realpathSync(books.storage.storagePath), realpathSync(sqlite))
   console.log(JSON.stringify({ version: build.version, checkedAt: new Date().toISOString(), appAsarSha256: build.appAsarSha256,
     installerSha256: build.installerSha256, comparedInstallerFiles: payload.comparedFileCount, freshDesktopSqlite: true,
-    packagedMcpConnectedToFreshSqlite: true, toolsListed: list.size, composeAndStrictSelectionSchemas: true, desktopAndMcpExitCode: 0 }))
+    packagedMcpConnectedToFreshSqlite: true, toolsListed: list.size, readOnlyTools: readOnly.length,
+    projectBoundHandoffSchemas: true, composeAndStrictSelectionSchemas: true, desktopAndMcpExitCode: 0 }))
 } finally {
   if (dirname(resolve(root)) === resolve(base) && root.startsWith(join(base, 'delivery-smoke-'))) {
     await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 })

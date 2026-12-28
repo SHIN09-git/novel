@@ -529,7 +529,7 @@ HardCanon：不得临时新增无铺垫救命规则。
 
 展开清单，勾选**仅看问题**，或输入起止章号查看一卷。比如进度显示“从第 1 章连续写至第 65 章”，下一可分配章号却是 97，就先查看中间缺少哪些正文。未带提交记录的手写、导入旧章显示“历史正文”，照常计数。若第 92 章修订写回失败，旧正文仍计数，新修订不计；从该行回到对应稿件，重新核对后再提交。只有实际记录过的写回失败才会标红。
 
-Agent 的只读工具 `agent.getBookProgress` 返回同一清单。连写任务核对前一个目标的采纳回执和正式版本后才继续；有意跳写时可以另开单章任务。查询进度不调用模型。
+连写任务核对前一个目标的采纳回执和正式版本后才继续；有意跳写时可以另开单章任务。查询进度不调用模型。
 
 ### 角色卡还是旧余额时怎么办
 
@@ -1170,7 +1170,7 @@ Write only the facts that prevent continuity mistakes:
 
 HardCanon entries are writing hints unless you explicitly configure a check. In the HardCanon editor, choose a term limit or an actor/action condition, then choose advisory or blocking. The pipeline highlights matching passages; chapter version history can recheck older text against today's rules. Neither check calls a model or changes the manuscript.
 
-On the dashboard, expand **全书进度与缺章** (Book Progress). Set an optional word-count range, filter missing chapters or unsuccessful writebacks, and reopen the relevant manuscript or draft. Only current, non-archived manuscript text contributes to the total, including imported and handwritten chapters. The count excludes whitespace and includes punctuation, measured in Unicode code points. A failed revision does not erase the previous manuscript. The read-only `agent.getBookProgress` tool exposes the same report without a model call.
+On the dashboard, expand **全书进度与缺章** (Book Progress). Set an optional word-count range, filter missing chapters or unsuccessful writebacks, and reopen the relevant manuscript or draft. Only current, non-archived manuscript text contributes to the total, including imported and handwritten chapters. The count excludes whitespace and includes punctuation, measured in Unicode code points. A failed revision does not erase the previous manuscript. Checking progress does not call a model.
 
 For a stale balance, confirm the dated change to the same personal account and unit in the character ledger. A pending suggestion is not a balance. Rebuilding a later writing prompt uses the confirmed balance; reconstructing an earlier chapter uses only evidence available by then. Use **角色卡核对** on the character page to inspect the evidence and keep or edit the card. Saved prompt snapshots remain unchanged. **全书核对** on the dashboard compares chapter evidence, distinguishing contradictions from missing evidence and open threads. Neither reading a report nor reviewing a card accepts a pending change.
 

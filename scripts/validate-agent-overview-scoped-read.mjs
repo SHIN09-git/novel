@@ -280,11 +280,24 @@ function assertConnectionsClosed(phase) {
   assert.equal(open.length, 0, `${phase}: every SQLite handle must be closed.`)
 }
 
-function assertScopedSql(phase) {
+function assertReadOnlySql(phase) {
   const events = phaseEvents(phase)
   assert(events.connections.length > 0, `${phase}: expected a SQLite connection.`)
   assert(events.connections.every((item) => item.options.readonly === true && item.options.fileMustExist === true),
-    `${phase}: overview connections must be native read-only connections.`)
+    phase + ': expected native read-only connections.')
+  assert(!events.execs.some((item) => /CREATE\s+TABLE|CREATE\s+INDEX/i.test(item.sql)),
+    phase + ': read-only tools must not initialize schema.')
+  assert(!events.pragmas.some((item) => /journal_mode\s*=/i.test(item.source)),
+    phase + ': read-only tools must not change journal mode.')
+  assert(events.connections.every((connection) => events.pragmas.some((item) =>
+    item.connection === connection && /query_only\s*=\s*ON/i.test(item.source))),
+    phase + ': every connection must enable query_only.')
+  assertConnectionsClosed(phase)
+  return events
+}
+
+function assertScopedSql(phase) {
+  const events = assertReadOnlySql(phase)
   const entityReads = events.statements.filter((item) => /\bFROM\s+entities\b/i.test(item.sql))
   assert(entityReads.length > 0, `${phase}: expected a scoped entities query.`)
   for (const read of entityReads) {
@@ -297,18 +310,10 @@ function assertScopedSql(phase) {
   assert(revisionReads.every((item) => item.transactionDepth === 1), `${phase}: revision must share the read transaction.`)
   assert(!events.statements.some((item) => /\bFROM\s+app_settings\b/i.test(item.sql)),
     `${phase}: overview must not read settings.`)
-  assert(!events.execs.some((item) => /CREATE\s+TABLE|CREATE\s+INDEX/i.test(item.sql)),
-    `${phase}: read-only overview must not initialize schema.`)
-  assert(!events.pragmas.some((item) => /journal_mode\s*=/i.test(item.source)),
-    `${phase}: read-only overview must not change journal mode.`)
-  assert(events.connections.every((connection) => events.pragmas.some((item) =>
-    item.connection === connection && /query_only\s*=\s*ON/i.test(item.source))),
-  `${phase}: every overview connection must enable query_only.`)
   const observed = JSON.stringify(events.statements.map((item) => ({ sql: item.sql, args: item.args })))
   for (const collection of EXCLUDED_LARGE_COLLECTIONS) {
     assert(!observed.includes(collection), `${phase}: must not request ${collection}.`)
   }
-  assertConnectionsClosed(phase)
 }
 
 function legacyPayload(modules, data, name, args) {
@@ -650,6 +655,31 @@ try {
   })
   assert.deepEqual(emptyList.data, [])
   assert.equal(emptyList.storage.source, 'empty')
+  // Exercise dispatch, including early validation failures, using only synthetic storage.
+  const reads = modules.AgentToolService.listTools().filter(tool => tool.annotations?.readOnlyHint)
+  const registry = process.env.NOVEL_DIRECTOR_API_REGISTRY
+  process.env.NOVEL_DIRECTOR_API_REGISTRY = join(workspace, 'no-registered-keys.json')
+  try {
+    for (const [phase, storagePath] of [['empty-directory', emptyPath], ['catalog-reads', sqlitePath]]) {
+      instrumentation.phase = phase
+      for (const { name } of reads) {
+        const args = { storagePath, userDataPath: emptyDir }
+        const error = await captureAsyncError(() => modules.AgentToolService.callTool({ name, arguments: args }))
+        if (error) {
+          assert(!(error instanceof TypeError), name + ': ' + errorMessage(error))
+          assert.doesNotMatch(errorMessage(error), /unknown agent tool|attempt to write a readonly database/i, name)
+        }
+      }
+    }
+  } finally {
+    if (registry === undefined) delete process.env.NOVEL_DIRECTOR_API_REGISTRY
+    else process.env.NOVEL_DIRECTOR_API_REGISTRY = registry
+  }
+  assertReadOnlySql('catalog-reads')
+  assert.deepEqual(await fileState(sqlitePath), sqliteBefore)
+  assert.deepEqual(await fileState(`${sqlitePath}-wal`), walBefore)
+  assert.deepEqual(contentState(await fileState(`${sqlitePath}-shm`)), contentState(shmBefore))
+  console.log(`Verified ${reads.length} read-only tools on empty and populated storage without write side effects.`)
   assert.deepEqual(await readdir(emptyDir), [], 'Empty-directory reads must not create storage or config files.')
   assert.equal(phaseEvents('empty-directory').connections.length, 0, 'Empty-directory reads must not open SQLite.')
 

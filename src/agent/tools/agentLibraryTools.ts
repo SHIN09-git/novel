@@ -28,12 +28,12 @@ function schema(properties: JsonSchema, required: string[] = []): JsonSchema {
 
 const requiredActionArgs = ['action', 'operationId', 'reason']
 export const AGENT_LIBRARY_TOOL_DEFINITIONS: AgentToolDefinition[] = [
-  { name: authTool, riskLevel: 'read', annotations: { readOnlyHint: true },
+  { name: authTool, riskLevel: 'read',
     description: 'Check whether the desktop author granted library management for the current data file. Cannot grant or revoke.', inputSchema: schema({}) },
-  { name: historyTool, riskLevel: 'read', annotations: { readOnlyHint: true },
+  { name: historyTool, riskLevel: 'read',
     description: 'List signed-off Agent project creation, metadata edits, archives and restores across the library. Read one exact receipt with agent.getWorldActionReceipt.',
     inputSchema: schema(historyArgs) },
-  { name: previewTool, riskLevel: 'read', annotations: { readOnlyHint: true },
+  { name: previewTool, riskLevel: 'read',
     description: 'Preview an update to project metadata, an archive, a restore, or a revert of a previous project action. Archives retain all manuscript, versions and runs. Read-only and never uses AI.',
     inputSchema: schema(actionArgs, requiredActionArgs) },
   { name: applyTool, riskLevel: 'write_commit',

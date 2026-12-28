@@ -66,8 +66,6 @@ npm.cmd run native:node
 
 不改变正文生成、Prompt、审稿阈值、候选确认、Agent 权限和存储协议。UI 旅程里的生成/重写使用本地假服务，因此不能证明真实模型的写作质量、费用或响应速度。安装/卸载生命周期、代码签名、GitHub 上传和全站可访问性不在本批完成声明内。
 
-下一优先项为 W08 的 Agent 世界资料管理与可撤回项目授权；之后才做质量/成本和长篇性能实测。其余范围继续按主计划暂缓。
-
 ## English
 
 This batch focuses on the pipeline, revision and continuous-reading workspaces. Configuration and historical reports become disclosures, prose gains space, and revision actions stay near the candidate. Existing task persistence, candidate decisions, version commits and JSON/SQLite behavior are retained.

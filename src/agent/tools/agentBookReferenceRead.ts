@@ -34,12 +34,12 @@ function schema(properties: JsonSchema = {}): JsonSchema {
 
 export const AGENT_BOOK_REFERENCE_DEFINITIONS: AgentToolDefinition[] = [
   {
-    name: storyBibleTool, riskLevel: 'read', annotations: { readOnlyHint: true },
+    name: storyBibleTool, riskLevel: 'read',
     description: 'Read the saved Story Bible. Compact gives populated fields and short excerpts; detail=full returns all saved Bible fields, without prompt compression.',
     inputSchema: schema()
   },
   {
-    name: stageSummariesTool, riskLevel: 'read', annotations: { readOnlyHint: true },
+    name: stageSummariesTool, riskLevel: 'read',
     description: 'List saved stage summaries, newest chapter range first. Filter by overlapping chapter range or exact summaryId. Set detail=full for complete saved fields, including legacy notes.',
     inputSchema: schema(stageProperties)
   }
